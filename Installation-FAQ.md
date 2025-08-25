@@ -149,7 +149,7 @@ Customers must whitelist the following endpoints:
 
    ### Notes:
 
-   * Use `-k` to skip TLS verification if you're using self-signed certs. For production, replace this with valid CA bundles.
+   * Use `-k` to skip TLS verification if you're using self-signed certs (the default).
    * If you're testing locally or via port-forwarding, change the URL like so:
 
      ```bash
