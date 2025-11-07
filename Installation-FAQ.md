@@ -12,6 +12,7 @@ This document provides guidance on common challenges customers face when install
 6. [Compliance and Security Requirements](#compliance-and-security-requirements)
 7. [Resource Customization Challenges](#resource-customization-challenges)
 8. [Image Management for Private Registries](#image-management-for-private-registries)
+9. [Missing cAdvisor Metrics](#missing-cadvisor-metrics)
 
 ---
 
@@ -350,6 +351,191 @@ image:
 
 ---
 
+## Missing cAdvisor Metrics
+
+### Overview
+The `cloudzero-agent` must communicate with the Kubernetes cAdvisor API endpoint in order to function correct. This section helps diagnose issues with this communication. 
+
+**Users who see the `MISSING_REQUIRED_CADVISOR_METRICS` error in the Kubernetes Integration page should start here.**
+
+### Common Problems
+- **Kubelet Proxy Issues**: API server cannot proxy to kubelet endpoints
+- **Port Configuration**: Non-standard kubelet ports blocking metric access
+- **Network Restrictions**: Network policies or firewalls preventing kubelet communication
+- **Management Platform Interference**: Cluster management tools (Rancher, Flux) interfering with kubelet proxy
+
+### Symptoms to Watch For
+- Unable to access cAdvisor metrics
+- Container-level metrics missing from CloudZero platform
+- Kubelet health endpoint returning "NotFound" errors
+- Timeout errors when accessing node metrics
+
+### Prerequisites
+Before troubleshooting, ensure:
+- Access to the customer's Kubernetes cluster via kubectl
+- Ability to run kubectl commands
+- Proper credentials for cluster access
+
+### Diagnostic Steps
+
+#### Step 1: Get a Node Name
+
+Run this command to get a node name for testing:
+```bash
+NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+echo $NODE
+```
+
+**Expected output**: A node name (e.g., `ip-10-3-100-234.ec2.internal` or `gke-cluster-name-pool-abc123`)
+
+**If this fails**: The cluster is not accessible or you don't have proper credentials.
+
+#### Step 2: Test Basic Kubelet Health
+
+Test if the API server can reach the kubelet health endpoint:
+```bash
+kubectl get --raw "/api/v1/nodes/$NODE/proxy/healthz"
+```
+
+**Expected output**: `ok` or similar health status message
+
+**If you see "NotFound" error**: The API server cannot proxy to kubelet. Proceed to Step 3.
+
+**If you see timeout**: Network connectivity issue between API server and node.
+
+#### Step 3: Test cAdvisor Endpoint
+
+Test if cAdvisor metrics are accessible:
+```bash
+kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | head -5
+```
+
+**Expected output**: Prometheus-style metrics starting with:
+```
+# HELP cadvisor_version_info...
+# TYPE cadvisor_version_info gauge
+```
+
+**If you see "NotFound" error**: Confirms kubelet proxy issue (not cAdvisor-specific).
+
+#### Step 4: Verify Kubelet Port
+
+Check that kubelet is using the standard port:
+```bash
+kubectl get nodes $NODE -o yaml | grep -A10 "daemonEndpoint"
+```
+
+**Expected output**:
+```yaml
+daemonEndpoints:
+  kubeletEndpoint:
+    Port: 10250
+```
+
+**If port is not 10250**: Document the actual port number for escalation.
+
+#### Step 5: Test Multiple Nodes
+
+Check if the issue affects all nodes or just one:
+```bash
+# List all nodes
+kubectl get nodes
+
+# Test another node (replace with actual node name from list above)
+kubectl get --raw "/api/v1/nodes/<different-node-name>/proxy/healthz"
+```
+
+**Document**: How many nodes fail the test (one, some, or all).
+
+#### Step 6: Check Network Policies
+
+Look for network policies that might block kubelet communication:
+```bash
+kubectl get networkpolicies --all-namespaces
+```
+
+**Expected output**: Either empty or a list of network policies.
+
+**Document**: Copy the full output for escalation.
+
+#### Step 7: Check for Management Platforms
+
+Look for common cluster management tools:
+```bash
+# Check for Rancher
+kubectl get namespaces | grep -E "(cattle|fleet)"
+
+# Check for other management tools
+kubectl get namespaces | grep -E "(rancher|flux|argocd)"
+```
+
+**Document**: Which namespaces exist (if any).
+
+#### Step 8: Check Node Addressing
+
+Verify nodes have proper network configuration:
+```bash
+kubectl get nodes -o yaml | grep -A3 "addresses:"
+```
+
+**Expected output**: Each node should show InternalIP and Hostname addresses.
+
+**Document**: Note any nodes with missing or unusual addressing.
+
+### Information to Collect for Escalation
+
+If Steps 2 and 3 both fail, collect this information:
+
+1. **Error messages**:
+   ```bash
+   kubectl get --raw "/api/v1/nodes/$NODE/proxy/healthz" 2>&1
+   kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" 2>&1
+   ```
+
+2. **Cluster type**: AWS (EKS), Google Cloud (GKE), Azure (AKS), or on-premises
+
+3. **Node information**:
+   ```bash
+   kubectl describe node $NODE
+   ```
+
+4. **Network policies** (output from Step 6)
+
+5. **Management platforms** (output from Step 7)
+
+6. **Number of affected nodes**: One, multiple, or all
+
+### Common Patterns
+
+#### Pattern 1: Single Node Failure
+- Only one node fails tests
+- Other nodes work fine
+- **Likely cause**: Node-specific issue (resource contention, kubelet crash)
+
+#### Pattern 2: Cluster-Wide Failure
+- All nodes fail tests
+- Port 10250 is configured correctly
+- Management platforms present (Rancher, Flux, etc.)
+- **Likely cause**: Cluster management platform interfering with kubelet proxy
+
+#### Pattern 3: VPN/Network Issues
+- Commands timeout rather than return "NotFound"
+- Tests work from some locations but not others
+- **Likely cause**: Network connectivity or firewall restrictions
+
+### Resolution
+- Work with customer's infrastructure team to resolve kubelet proxy issues
+- Verify network policies allow API server to kubelet communication
+- Check for cluster management platform configurations that may need adjustment
+- Ensure port 10250 is properly configured and accessible
+
+### Notes
+- These tests are read-only and safe to run on production clusters
+- The `kubectl get --raw` commands may take several seconds to respond
+- VPN connections can interfere with test results
+
+---
+
 ## Quick Reference: First Steps for Common Issues
 
 ### Network Connectivity Problems
@@ -376,6 +562,12 @@ image:
 1. Check validator logs for secret validation failures
 2. Verify secret configuration matches chosen management method
 3. Monitor shipper logs for authentication errors
+
+### Missing cAdvisor Metrics
+1. Test kubelet health endpoint with `kubectl get --raw "/api/v1/nodes/$NODE/proxy/healthz"`
+2. Test cAdvisor metrics endpoint with `kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor"`
+3. Check for cluster management platforms (Rancher, Flux) that may interfere with cAdvisor access
+4. Verify kubelet port configuration (should be 10250)
 
 ---
 
