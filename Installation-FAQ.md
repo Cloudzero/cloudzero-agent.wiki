@@ -13,6 +13,9 @@ This document provides guidance on common challenges customers face when install
 7. [Resource Customization Challenges](#resource-customization-challenges)
 8. [Image Management for Private Registries](#image-management-for-private-registries)
 9. [Missing cAdvisor Metrics](#missing-cadvisor-metrics)
+10. [Quick Reference: First Steps for Common Issues](#quick-reference-first-steps-for-common-issues)
+11. [Escalation Guidelines](#escalation-guidelines)
+12. [Comprehensive Troubleshooting Guide: Information Collection](#comprehensive-troubleshooting-guide-information-collection)
 
 ---
 
