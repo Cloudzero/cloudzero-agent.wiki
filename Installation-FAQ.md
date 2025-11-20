@@ -13,9 +13,11 @@ This document provides guidance on common challenges customers face when install
 7. [Resource Customization Challenges](#resource-customization-challenges)
 8. [Image Management for Private Registries](#image-management-for-private-registries)
 9. [Missing cAdvisor Metrics](#missing-cadvisor-metrics)
-10. [Quick Reference: First Steps for Common Issues](#quick-reference-first-steps-for-common-issues)
-11. [Escalation Guidelines](#escalation-guidelines)
-12. [Comprehensive Troubleshooting Guide: Information Collection](#comprehensive-troubleshooting-guide-information-collection)
+10. [Missing Required KSM Metrics](#missing-required-ksm-metrics)
+11. [Cluster Data Not Ingested](#cluster-data-not-ingested)
+12. [Quick Reference: First Steps for Common Issues](#quick-reference-first-steps-for-common-issues)
+13. [Escalation Guidelines](#escalation-guidelines)
+14. [Comprehensive Troubleshooting Guide: Information Collection](#comprehensive-troubleshooting-guide-information-collection)
 
 ---
 
@@ -539,6 +541,407 @@ If Steps 2 and 3 both fail, collect this information:
 
 ---
 
+## Missing Required KSM Metrics
+
+### Overview
+The `cloudzero-agent` requires `kube-state-metrics` (KSM) to function correctly. KSM provides cluster-level metadata about Kubernetes resources such as pods, nodes, and deployments. This section helps diagnose issues with KSM metrics collection.
+
+**Users who see the `MISSING_REQUIRED_KSM_METRICS` error in the Kubernetes Integration page should start here.**
+
+### Common Problems
+- **External KSM Configuration**: Customer using their own KSM deployment instead of the CloudZero-provided internal KSM
+- **Network Restrictions**: Network policies or firewalls preventing KSM communication
+- **KSM Not Running**: KSM pod not deployed or not running correctly
+- **Incorrect Scrape Configuration**: Agent not configured to scrape from the correct KSM endpoint
+
+### Symptoms to Watch For
+- Unable to access kube-state-metrics
+- Pod-level metadata missing from CloudZero platform
+- Missing information about pod labels, resource requests, or limits
+- `MISSING_REQUIRED_KSM_METRICS` validation error in Kubernetes Integration page
+
+### Prerequisites
+Before troubleshooting, ensure:
+- Access to the customer's Kubernetes cluster via kubectl
+- Ability to run kubectl commands in the cloudzero-agent namespace
+- Proper credentials for cluster access
+
+### Diagnostic Steps
+
+#### Step 1: Verify KSM Pod is Running
+
+Check if the CloudZero internal KSM pod is deployed and running:
+```bash
+kubectl get pods -n cloudzero-agent -l app.kubernetes.io/component=metrics
+```
+
+**Expected output**: One pod named similar to `cloudzero-agent-cloudzero-state-metrics-*` with status `Running`
+
+**If no pods found**: The internal KSM may not be deployed. Check if customer is using their own KSM deployment.
+
+**If pod is not Running**: Check pod status and logs:
+```bash
+kubectl describe pod -n cloudzero-agent <ksm-pod-name>
+kubectl logs -n cloudzero-agent <ksm-pod-name>
+```
+
+#### Step 2: Test KSM Endpoint Accessibility
+
+Verify that KSM metrics are accessible from within the cluster:
+```bash
+# Get the KSM service name
+KSM_SVC=$(kubectl get svc -n cloudzero-agent -l app.kubernetes.io/component=metrics -o jsonpath='{.items[0].metadata.name}')
+echo "KSM Service: $KSM_SVC"
+
+# Port-forward to test locally
+kubectl port-forward -n cloudzero-agent svc/$KSM_SVC 8080:8080 &
+
+# Test the endpoint
+curl localhost:8080/metrics | grep kube_node_info
+```
+
+**Expected output**: Prometheus-style metrics including `kube_node_info`
+
+**If you see connection errors**: Network policy or service configuration issue.
+
+#### Step 3: Verify Agent Can Reach KSM
+
+Test if the agent pod can communicate with the KSM service:
+```bash
+# Get agent pod name
+AGENT_POD=$(kubectl get pod -n cloudzero-agent -l app.kubernetes.io/component=server -o jsonpath='{.items[0].metadata.name}')
+
+# Get KSM service name
+KSM_SVC=$(kubectl get svc -n cloudzero-agent -l app.kubernetes.io/component=metrics -o jsonpath='{.items[0].metadata.name}')
+
+# Test connectivity from agent pod
+kubectl exec -n cloudzero-agent $AGENT_POD -c cloudzero-agent-server-configmap-reload -- wget -O - "http://$KSM_SVC.cloudzero-agent.svc.cluster.local:8080/metrics" | wc -l
+```
+
+**Expected output**: A large number (several thousand lines of metrics)
+
+**If you see errors**: Network policy blocking communication between agent and KSM, or DNS resolution issue.
+
+#### Step 4: Check for External KSM Configuration
+
+Verify if customer is using their own KSM deployment:
+```bash
+# Look for external KSM deployments
+kubectl get deployments --all-namespaces | grep -i kube-state-metrics
+
+# Check agent configuration for external KSM target
+kubectl get configmap -n cloudzero-agent cloudzero-agent-server -o yaml | grep -A 10 "job_name.*kube-state-metrics"
+```
+
+**Document**: Any external KSM deployments found and their namespaces.
+
+#### Step 5: Verify Required Metrics Are Present
+
+Check that all required KSM metrics are being collected:
+```bash
+# Port-forward to KSM service
+kubectl port-forward -n cloudzero-agent svc/$KSM_SVC 8080:8080 &
+
+# Check for required metrics
+curl -s localhost:8080/metrics | grep -E "^(kube_node_info|kube_node_status_capacity|kube_pod_info|kube_pod_labels|kube_pod_container_resource_limits|kube_pod_container_resource_requests)" | head -20
+```
+
+**Expected output**: Metrics for each of the following:
+- `kube_node_info`
+- `kube_node_status_capacity`
+- `kube_pod_info`
+- `kube_pod_labels`
+- `kube_pod_container_resource_limits`
+- `kube_pod_container_resource_requests`
+
+**If metrics are missing**: KSM may not be configured correctly or may have insufficient RBAC permissions.
+
+#### Step 6: Check Network Policies
+
+Look for network policies that might block KSM communication:
+```bash
+kubectl get networkpolicies -n cloudzero-agent
+kubectl describe networkpolicy -n cloudzero-agent
+```
+
+**Expected output**: Either empty or network policies that allow traffic within the namespace.
+
+**Document**: Copy the full output for escalation.
+
+### Information to Collect for Escalation
+
+If KSM metrics are not accessible after following the diagnostic steps, collect:
+
+1. **KSM pod status**:
+   ```bash
+   kubectl get pods -n cloudzero-agent -l app.kubernetes.io/component=metrics -o yaml
+   ```
+
+2. **KSM pod logs**:
+   ```bash
+   kubectl logs -n cloudzero-agent <ksm-pod-name> --tail=100
+   ```
+
+3. **Agent scrape configuration**:
+   ```bash
+   kubectl get configmap -n cloudzero-agent cloudzero-agent-server -o yaml
+   ```
+
+4. **Network policies** (output from Step 6)
+
+5. **External KSM deployments** (output from Step 4)
+
+6. **Cluster type**: AWS (EKS), Google Cloud (GKE), Azure (AKS), or on-premises
+
+### Common Patterns
+
+#### Pattern 1: Using External KSM
+- Customer has their own KSM deployment
+- CloudZero internal KSM is not running or not being scraped
+- **Resolution**: Reconfigure agent to use CloudZero internal KSM (recommended) or ensure external KSM is compatible
+
+#### Pattern 2: Network Policy Blocking
+- KSM pod is running but not reachable
+- Network policies blocking intra-namespace communication
+- **Resolution**: Update network policies to allow cloudzero-agent pods to communicate with KSM service
+
+#### Pattern 3: RBAC Permissions
+- KSM pod running but not collecting metrics
+- Permission denied errors in KSM logs
+- **Resolution**: Verify KSM service account has proper ClusterRole permissions
+
+### Resolution
+- Ensure CloudZero internal KSM is deployed and running
+- Verify network policies allow communication between agent and KSM
+- Confirm agent scrape configuration targets the correct KSM endpoint
+- Check RBAC permissions for KSM service account
+
+### Notes
+- These tests are read-only and safe to run on production clusters
+- The internal CloudZero KSM is configured with the minimal required metrics for optimal performance
+- Using external KSM deployments may require additional configuration and is not recommended
+
+---
+
+## Cluster Data Not Ingested
+
+### Overview
+For cluster data to appear in the CloudZero platform, the agent must successfully collect metrics AND those metrics must be combined with billing data from your cloud provider. This section addresses issues where cluster data cannot be ingested due to missing billing connections or configuration issues.
+
+**Users who see the `CLUSTER_DATA_NOT_INGESTED` error in the Kubernetes Integration page should start here.**
+
+### Common Problems
+- **Missing Billing Connection**: Cloud provider billing integration not configured in CloudZero
+- **Incorrect Account Association**: Cluster cloud account not linked to CloudZero organization
+- **Billing Data Lag**: Cloud provider billing data not yet available (normal delay: 24-48 hours)
+- **Multi-Cloud Mismatch**: Cluster in different cloud provider than configured billing connections
+
+### Symptoms to Watch For
+- Agent successfully deployed and sending metrics
+- `CLUSTER_DATA_NOT_INGESTED` validation error in Kubernetes Integration page
+- Cluster shows "ERROR" status in CloudZero platform (not PROVISIONING)
+- No cost data appearing for cluster resources
+- Cluster visible in backend but not showing in Explorer
+
+### Prerequisites
+Before troubleshooting:
+- Verify the agent is successfully deployed (see [Missing cAdvisor Metrics](#missing-cadvisor-metrics) and [Missing Required KSM Metrics](#missing-required-ksm-metrics) sections first)
+- Identify which cloud provider hosts the cluster (AWS, GCP, Azure, etc.)
+- Know the cloud account ID where the cluster is running
+
+### Diagnostic Steps
+
+#### Step 1: Verify Agent is Sending Data
+
+First, confirm the agent itself is working correctly:
+```bash
+# Check agent pods are running
+kubectl get pods -n cloudzero-agent
+
+# Check agent logs for successful metric collection
+kubectl logs -n cloudzero-agent deployment/cloudzero-agent-server -c collector --tail=50
+kubectl logs -n cloudzero-agent deployment/cloudzero-agent-aggregator -c shipper --tail=50
+```
+
+**Expected output**: Pods in `Running` state with logs showing successful metric collection and shipping
+
+**If pods are not healthy**: Resolve agent deployment issues before proceeding (see other sections in this guide)
+
+#### Step 2: Identify Cloud Provider and Account
+
+Determine where your cluster is running:
+```bash
+# For AWS EKS clusters
+kubectl get nodes -o json | grep -i "provider.*aws" | head -1
+
+# For GCP GKE clusters
+kubectl get nodes -o json | grep -i "provider.*gce\|provider.*gke" | head -1
+
+# For Azure AKS clusters
+kubectl get nodes -o json | grep -i "provider.*azure" | head -1
+
+# Get cloud account ID from node labels/annotations
+kubectl get nodes -o yaml | grep -E "account|project" | head -5
+```
+
+**Document**:
+- Cloud provider (AWS, GCP, or Azure)
+- Cloud account ID (AWS account ID, GCP project ID, or Azure subscription ID)
+- Cluster name
+
+#### Step 3: Check Billing Connection Status
+
+You can check your billing connection status directly in the CloudZero platform:
+
+1. Navigate to **https://app.cloudzero.com/organization/connections**
+2. Verify you have a billing connection configured for your cloud provider:
+   - **AWS**: Look for "AWS Billing" or "AWS CUR" connection
+   - **GCP**: Look for "Google Cloud Billing" connection
+   - **Azure**: Look for "Azure Billing" connection
+3. Check that the connection status shows as "Active" or "Healthy"
+4. Verify the cloud account ID (from Step 2) is included in the connection
+
+**If you need assistance**, contact your CloudZero Customer Success team with:
+- Your CloudZero organization name/ID
+- Cloud provider (AWS, GCP, or Azure)
+- Cloud account ID where cluster is running
+- Cluster name
+
+They can help verify:
+- Whether the specific cloud account is included in the billing connection
+- Whether billing data is being successfully ingested
+- Any configuration issues with the billing connection
+
+### Common Scenarios and Resolutions
+
+#### Scenario 1: No Billing Connection Configured
+
+**Symptoms**:
+- New CloudZero customer or recently expanded to new cloud provider
+- Cluster shows ERROR status (not PROVISIONING)
+- No cost data visible for any resources in this cloud provider
+- No billing connection visible at https://app.cloudzero.com/organization/connections
+
+**Resolution**:
+1. Navigate to **https://app.cloudzero.com/organization/connections**
+2. Set up billing connection for your cloud provider (AWS, GCP, or Azure)
+3. Follow the on-screen instructions or CloudZero documentation for billing integration setup
+4. Wait 24-48 hours after billing connection setup for initial data ingestion
+5. Verify cluster status changes from ERROR to healthy
+
+**Alternatively**, contact your CloudZero Customer Success team for assistance with billing connection setup.
+
+**Typical timeline**:
+- Billing connection setup: Varies by cloud provider and permissions
+- First billing data available: 24-48 hours after setup
+- Cluster data ingestion: Within hours after billing data becomes available
+
+#### Scenario 2: Billing Connection Exists but Wrong Cloud Provider
+
+**Symptoms**:
+- Other clusters from different cloud provider working correctly
+- New cluster in different cloud provider showing ERROR status
+- Example: Existing AWS billing connection at https://app.cloudzero.com/organization/connections, but new cluster is in GCP
+- Missing billing connection for the cloud provider where cluster is deployed
+
+**Resolution**:
+1. Navigate to **https://app.cloudzero.com/organization/connections**
+2. Set up billing connection for the additional cloud provider
+3. Follow the on-screen instructions to configure appropriate permissions and integrations
+4. Associate the cloud account with your CloudZero organization
+
+**Alternatively**, contact your CloudZero Customer Success team for assistance.
+
+**Example**: Platform Science had AWS billing configured but deployed agents to Azure AKS clusters. Clusters showed ERROR status until Azure billing connection was established.
+
+#### Scenario 3: Cloud Account Not Associated with Billing Connection
+
+**Symptoms**:
+- Billing connection exists for cloud provider at https://app.cloudzero.com/organization/connections
+- Other clusters in same cloud provider working correctly
+- New cluster in different cloud account showing ERROR status
+- Cloud account ID from Step 2 not found in existing billing connection
+
+**Resolution**:
+1. Navigate to **https://app.cloudzero.com/organization/connections**
+2. Review your existing billing connection for the cloud provider
+3. Verify the cloud account ID is included in the billing connection
+4. If missing, update the billing connection to include the new cloud account
+5. Wait for next billing data refresh (typically 24-48 hours)
+
+**If you need assistance**, contact your CloudZero Customer Success team to help add the cloud account to your existing billing connection.
+
+**Example**: Everbridge had GCP billing connection but new clusters in different GCP project showed ERROR until the project was added to billing connection.
+
+#### Scenario 4: Normal Billing Data Lag (PROVISIONING Status)
+
+**Symptoms**:
+- Brand new cluster deployment (< 48 hours)
+- Agent successfully deployed and sending metrics
+- Billing connection correctly configured
+- Cluster showing PROVISIONING status (this is normal)
+
+**Resolution**:
+This is expected behavior:
+1. Cloud providers typically have 24-48 hour lag for billing data
+2. Clusters will show PROVISIONING status until first billing data arrives and is processed
+3. No action needed - cluster will automatically become healthy once billing data is available
+4. Contact support only if PROVISIONING status persists beyond 72 hours or cluster shows ERROR status
+
+**Important**: PROVISIONING status is normal for new clusters. ERROR status indicates a configuration issue that requires attention.
+
+### Information to Provide to CloudZero Support
+
+When contacting support about ingestion issues, provide:
+
+1. **Organization Information**:
+   - CloudZero organization name/ID
+   - Primary contact name and email
+
+2. **Cluster Information**:
+   - Cluster name
+   - Cloud provider (AWS/GCP/Azure)
+   - Cloud account ID (AWS account, GCP project, Azure subscription)
+   - Deployment date/time
+   - Agent version deployed
+   - Current cluster status (ERROR or PROVISIONING)
+
+3. **Agent Status**:
+   - Agent pod status (`kubectl get pods -n cloudzero-agent`)
+   - Confirmation that agent is successfully sending metrics
+   - Any error messages from agent logs
+
+4. **Billing Context**:
+   - Whether billing connection exists for this cloud provider
+   - Whether you recently added new cloud accounts
+   - Whether this is a new cloud provider for your organization
+
+### Resolution Checklist
+
+Before escalating to CloudZero Support:
+
+- [ ] Agent pods are running and healthy
+- [ ] Agent is successfully collecting and sending metrics (check logs)
+- [ ] Identified cloud provider and account ID where cluster is running
+- [ ] Confirmed cluster status (ERROR vs PROVISIONING)
+- [ ] Confirmed whether this is your first cluster in this cloud provider
+- [ ] Confirmed whether this cloud account is new to your organization
+- [ ] If PROVISIONING status: Waited at least 72 hours since agent deployment
+- [ ] If ERROR status: Ready to contact support immediately
+
+If cluster shows ERROR status (not PROVISIONING):
+- Contact CloudZero Support immediately with the information listed above
+- Support will verify billing connection configuration and account associations
+
+### Notes
+- **Normal Status**: New clusters show PROVISIONING status for 24-48 hours until billing data becomes available - this is expected
+- **ERROR Status**: Indicates a billing connection configuration issue that requires immediate attention
+- **Multi-Cloud**: Each cloud provider requires its own billing connection configuration
+- **Account Scope**: Billing connections must include all cloud accounts where clusters are deployed
+- **Read-Only Diagnosis**: All diagnostic steps in this guide are read-only and safe to run on production clusters
+
+---
+
 ## Quick Reference: First Steps for Common Issues
 
 ### Network Connectivity Problems
@@ -571,6 +974,21 @@ If Steps 2 and 3 both fail, collect this information:
 2. Test cAdvisor metrics endpoint with `kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor"`
 3. Check for cluster management platforms (Rancher, Flux) that may interfere with cAdvisor access
 4. Verify kubelet port configuration (should be 10250)
+
+### Missing Required KSM Metrics
+1. Verify KSM pod is running with `kubectl get pods -n cloudzero-agent -l app.kubernetes.io/component=metrics`
+2. Test KSM endpoint accessibility with port-forward and curl
+3. Verify agent can reach KSM service from within the cluster
+4. Check for external KSM deployments that might conflict
+5. Verify required metrics are present (kube_node_info, kube_pod_info, etc.)
+
+### Cluster Data Not Ingested
+1. Verify agent is deployed and sending metrics successfully
+2. Identify cloud provider and account ID where cluster is running
+3. Check billing connections at https://app.cloudzero.com/organization/connections
+4. Distinguish between PROVISIONING status (normal, wait 24-48 hours) and ERROR status (needs attention)
+5. Confirm cloud account is associated with billing connection
+6. Contact Customer Success team if you need assistance with billing connection configuration
 
 ---
 
