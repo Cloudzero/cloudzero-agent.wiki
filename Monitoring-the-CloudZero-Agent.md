@@ -96,3 +96,105 @@ While API server metrics provide the complete picture, the webhook server itself
 Monitoring webhook performance is essential for maintaining cluster health and understanding the CloudZero Agent's operational impact. The `apiserver_admission_webhook_admission_duration_seconds` metric provides complete visibility into webhook latency, including all network and infrastructure overhead that affects actual cluster operations.
 
 By monitoring this metric and setting appropriate alerts, you can ensure the CloudZero Agent webhook maintains minimal impact on your cluster's performance while providing valuable cost attribution data.
+
+# Monitoring for OOM Kills
+
+This section covers how to detect and alert on Out-Of-Memory (OOM) kills in your Kubernetes cluster, including CloudZero Agent components.
+
+## Why Monitor OOM Kills?
+
+OOM kills occur when a container exceeds its memory limit and is terminated by the kernel. This can cause:
+
+- **Service disruption**: Pods restart, causing temporary unavailability
+- **Data loss**: In-flight requests or unsaved state may be lost
+- **Performance degradation**: Constant restart loops consume cluster resources
+- **Cascading failures**: Multiple OOM kills can indicate systemic resource issues
+
+Monitoring OOM kills helps you:
+
+- Detect undersized memory requests/limits
+- Identify memory leaks or inefficient code
+- Right-size workloads for cost optimization
+- Prevent production incidents
+
+## OOM Kill Detection Strategy
+
+We suggest a **two-tier approach**:
+
+1. **Reactive detection**: Alert when OOM kills have occurred
+2. **Proactive monitoring**: Warn when memory usage exceeds requests (before hitting limits)
+
+### Why Monitor Against Requests vs Limits?
+
+- **Limits trigger OOM kills**: When a container exceeds its memory limit, the kernel OOMKills it
+- **Requests indicate expected usage**: When actual usage significantly exceeds requests, it suggests:
+  - Requests are undersized (scheduling problems)
+  - Memory usage is growing unexpectedly (potential leaks)
+  - Workload characteristics have changed
+
+**Monitoring against requests provides early warning** before containers approach their limits and get killed. This is especially valuable for cost optimization and capacity planning.
+
+## Required Metrics Source: kube-state-metrics
+
+[kube-state-metrics](https://github.com/kubernetes/kube-state-metrics) provides metrics about OOMKills. This is an extremely common Kubernetes component that exposes pod and container state as Prometheus metrics.
+
+**Deployment**: Most Kubernetes monitoring stacks (kube-prometheus-stack, etc.) include kube-state-metrics by default.
+
+**Verification**:
+```bash
+# Check if kube-state-metrics is running
+kubectl get pods -A | grep kube-state-metrics
+
+# Verify OOM metrics are exposed
+kubectl port-forward -n kube-system deployment/kube-state-metrics 8080:8080
+curl http://localhost:8080/metrics | grep kube_pod_container_status_last_terminated_reason
+```
+
+## Metrics for OOM Kill Detection
+
+### Reactive: Detecting OOM Kills
+
+**Primary metric** (from kube-state-metrics):
+```
+kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}
+```
+
+This metric indicates that a container's last termination was due to an OOM kill.
+
+**Labels**:
+- `namespace`: Kubernetes namespace
+- `pod`: Pod name
+- `container`: Container name
+- `reason`: Termination reason (filter for "OOMKilled")
+
+**Example query** - Current OOMKilled containers:
+```promql
+kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+```
+
+**Example query** - OOM kill rate over time:
+```promql
+sum(rate(kube_pod_container_status_restarts_total[5m])) by (namespace, pod, container)
+  and on(namespace, pod, container)
+  kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+```
+
+### Proactive: Memory Pressure Detection
+
+**Monitoring against requests** (from cAdvisor/kubelet):
+
+```promql
+# Memory usage as percentage of request
+(
+  container_memory_working_set_bytes{container!="", container!="POD"}
+  /
+  kube_pod_container_resource_requests{resource="memory"}
+) * 100
+```
+
+**Key metrics**:
+- `container_memory_working_set_bytes`: Actual memory usage (what Kubernetes uses for eviction decisions)
+- `kube_pod_container_resource_requests{resource="memory"}`: Memory request for the container
+
+**Why `container_memory_working_set_bytes`?**
+This metric excludes cached data that can be evicted, representing the true memory pressure. It's the same metric Kubernetes uses for OOM decisions.
