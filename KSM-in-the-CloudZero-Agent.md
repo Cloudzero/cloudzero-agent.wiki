@@ -2,7 +2,7 @@ This document explains the purpose, functionality, and importance of Kube State 
 
 ## What is Kube State Metrics?
 
-Kube State Metrics (KSM) is a service that listens to the Kubernetes API server and generates Prometheus metrics about the state of Kubernetes objects. Unlike metrics that track resource *consumption* (CPU, memory usage), KSM exposes metrics about resource *configuration and state* - what resources exist, how they're configured, and their current status.
+Kube State Metrics (KSM) is a service that listens to the Kubernetes API server and generates Prometheus metrics about the state of Kubernetes objects. Unlike metrics that track resource _consumption_ (CPU, memory usage), KSM exposes metrics about resource _configuration and state_ - what resources exist, how they're configured, and their current status.
 
 ```mermaid
 graph LR
@@ -30,7 +30,7 @@ graph LR
     PROM -->|"Scrapes & Stores"| COLLECTOR
 ```
 
-**Key distinction**: KSM provides *state* information (labels, annotations, resource requests, node placement), not *usage* information (actual CPU/memory consumption).
+**Key distinction**: KSM provides _state_ information (labels, annotations, resource requests, node placement), not _usage_ information (actual CPU/memory consumption).
 
 ## Why CloudZero Needs Kube State Metrics
 

@@ -80,14 +80,14 @@ While API server metrics provide the complete picture, the webhook server itself
 
 ## Comparison: API Server vs. Webhook Server Metrics
 
-| Aspect | API Server Metrics | Webhook Server Metrics |
-|--------|-------------------|----------------------|
-| **Scope** | Complete end-to-end latency | Server processing only |
-| **Includes TLS** | ✅ Yes | ❌ No |
-| **Includes Network** | ✅ Yes | ❌ No |
-| **Includes Sidecars** | ✅ Yes | ❌ No |
-| **Granularity** | Per webhook name | All requests |
-| **Recommended for** | Performance monitoring | Debugging webhook logic |
+| Aspect                | API Server Metrics          | Webhook Server Metrics  |
+| --------------------- | --------------------------- | ----------------------- |
+| **Scope**             | Complete end-to-end latency | Server processing only  |
+| **Includes TLS**      | ✅ Yes                      | ❌ No                   |
+| **Includes Network**  | ✅ Yes                      | ❌ No                   |
+| **Includes Sidecars** | ✅ Yes                      | ❌ No                   |
+| **Granularity**       | Per webhook name            | All requests            |
+| **Recommended for**   | Performance monitoring      | Debugging webhook logic |
 
 **Recommendation**: Use **API server metrics** for understanding the webhook's impact on cluster operations. Use webhook server metrics only for debugging specific webhook processing issues.
 
@@ -141,6 +141,7 @@ We suggest a **two-tier approach**:
 **Deployment**: Most Kubernetes monitoring stacks (kube-prometheus-stack, etc.) include kube-state-metrics by default.
 
 **Verification**:
+
 ```bash
 # Check if kube-state-metrics is running
 kubectl get pods -A | grep kube-state-metrics
@@ -155,6 +156,7 @@ curl http://localhost:8080/metrics | grep kube_pod_container_status_last_termina
 ### Reactive: Detecting OOM Kills
 
 **Primary metric** (from kube-state-metrics):
+
 ```
 kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}
 ```
@@ -162,17 +164,20 @@ kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}
 This metric indicates that a container's last termination was due to an OOM kill.
 
 **Labels**:
+
 - `namespace`: Kubernetes namespace
 - `pod`: Pod name
 - `container`: Container name
 - `reason`: Termination reason (filter for "OOMKilled")
 
 **Example query** - Current OOMKilled containers:
+
 ```promql
 kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
 ```
 
 **Example query** - OOM kill rate over time:
+
 ```promql
 sum(rate(kube_pod_container_status_restarts_total[5m])) by (namespace, pod, container)
   and on(namespace, pod, container)
@@ -193,6 +198,7 @@ sum(rate(kube_pod_container_status_restarts_total[5m])) by (namespace, pod, cont
 ```
 
 **Key metrics**:
+
 - `container_memory_working_set_bytes`: Actual memory usage (what Kubernetes uses for eviction decisions)
 - `kube_pod_container_resource_requests{resource="memory"}`: Memory request for the container
 

@@ -24,22 +24,27 @@ This document provides guidance on common challenges customers face when install
 ## Network Policy Issues
 
 ### Common Problems
+
 - **Egress Restrictions**: Network policies blocking access to required external endpoints
 - **S3 Bucket Access**: Blocked access to customer-specific S3 buckets
 - **Internal Communication**: Namespace-to-namespace communication restrictions
 
 ### Symptoms to Watch For
+
 - Agent pods failing to start or connect
 - Timeout errors in logs
 - Data not appearing in CloudZero platform
 - Webhook validation failures
 
 ### Required Network Access
+
 Customers must whitelist the following endpoints:
+
 - `api.cloudzero.com` - CloudZero API endpoint
 - `https://cz-live-container-analysis-<ORGID>.s3.amazonaws.com` - Customer-specific S3 bucket (where `<ORGID>` is the customer's Organization ID)
 
 ### Diagnostic Steps
+
 1. Check pod logs for connection timeouts or DNS resolution failures
 2. Test connectivity from within the cluster:
    ```bash
@@ -49,6 +54,7 @@ Customers must whitelist the following endpoints:
 4. Check if internal namespace communication is blocked
 
 ### Resolution
+
 - Work with customer's network team to whitelist required endpoints
 - Review and update network policies to allow necessary egress traffic
 - Ensure internal namespace communication is permitted for agent components
@@ -58,17 +64,20 @@ Customers must whitelist the following endpoints:
 ## Certificate Management Problems
 
 ### Common Problems
+
 - **Service Mesh Interference**: Istio/Linkerd automatic mTLS injection conflicts with webhook certificates
 - **Certificate Truncation**: Deployment automation (Flux) truncating certificate secrets
 - **Self-Signed Certificate Issues**: Problems with init-cert job generated certificates
 
 ### Symptoms to Watch For
+
 - Webhook validation failures
 - Extra istio/linkerd containers in webhook pods (visible in `kubectl describe`)
 - Certificate-related errors in validator logs
 - Admission controller not responding
 
 ### Diagnostic Steps
+
 1. **Check validator output** - Review validator logs from lifecycle hooks (visible in CloudZero Service Side DB)
 2. **Test webhook communication**:
    ```bash
@@ -76,6 +85,7 @@ Customers must whitelist the following endpoints:
    kubectl logs -f deployment/cloudzero-agent-webhook-server
    ```
 3. **Test webhook endpoint directly**:
+
    ```bash
    # Create test ubuntu container in same namespace
    kubectl run test-ubuntu --image=ubuntu --rm -it -- bash
@@ -93,10 +103,9 @@ Customers must whitelist the following endpoints:
    ```
 
    ### Step-by-step:
-
    1. **Replace the URL**:
-      * `https://<webhook-service>.<namespace>.svc:443/validate` with the actual address and path of your webhook.
-      * If testing outside the cluster, use port-forwarding or the external URL.
+      - `https://<webhook-service>.<namespace>.svc:443/validate` with the actual address and path of your webhook.
+      - If testing outside the cluster, use port-forwarding or the external URL.
 
    2. **Create a sample `admission-review.json` file**, like this:
 
@@ -144,7 +153,6 @@ Customers must whitelist the following endpoints:
    ```
 
    Save it as `admission-review.json` in your current directory.
-
    3. **Run the curl command** again:
 
    ```bash
@@ -154,14 +162,14 @@ Customers must whitelist the following endpoints:
    ```
 
    ### Notes:
-
-   * Use `-k` to skip TLS verification if you're using self-signed certs (the default).
-   * If you're testing locally or via port-forwarding, change the URL like so:
+   - Use `-k` to skip TLS verification if you're using self-signed certs (the default).
+   - If you're testing locally or via port-forwarding, change the URL like so:
 
      ```bash
      kubectl port-forward svc/my-webhook 8443:443 -n my-namespace
      curl -k -X POST https://localhost:8443/validate -H "Content-Type: application/json" -d @admission-review.json
      ```
+
 4. **Check for service mesh injection**:
    ```bash
    kubectl describe pod <webhook-pod-name>
@@ -169,6 +177,7 @@ Customers must whitelist the following endpoints:
    ```
 
 ### Resolution
+
 - For service mesh conflicts: Configure istio/linkerd to exclude webhook pods from automatic mTLS injection
 - For certificate truncation: Review deployment automation configurations and ensure secrets are properly managed
 - For self-signed certificate issues: Verify init-cert job completed successfully and secret was created properly
@@ -178,11 +187,13 @@ Customers must whitelist the following endpoints:
 ## Deployment Automation Challenges
 
 ### Common Problems
+
 - **Template File Usage**: Customers using raw template files instead of helm template rendering
 - **Complete values.yaml Override**: Copying entire values.yaml instead of minimal overrides
 - **Upgrade Difficulties**: Problems during version upgrades due to excessive customization
 
 ### Symptoms to Watch For
+
 - Frequent deployment failures during updates
 - Customers reporting "template changes broke our deployment"
 - Schema validation errors
@@ -191,6 +202,7 @@ Customers must whitelist the following endpoints:
 ### Best Practices for Customers
 
 #### For Karpenter Users
+
 - **Avoid**: Using raw template files directly (subject to change)
 - **Recommended**: Use `helm template` to generate single rendered file:
   ```bash
@@ -199,11 +211,13 @@ Customers must whitelist the following endpoints:
 - Abstract the 3 primary variables in values-override.yaml
 
 #### For ArgoCD/Flux Users
+
 - **Avoid**: Copying entire values.yaml file
 - **Recommended**: Only override necessary values in values-override.yaml
 - Leverage built-in schema validation to prevent deployment errors
 
 ### Resolution
+
 - Guide customers to minimal value overrides approach
 - Emphasize using helm template for static deployments
 - Explain schema validation benefits for preventing errors
@@ -213,11 +227,13 @@ Customers must whitelist the following endpoints:
 ## Large Cluster Scaling Issues
 
 ### Common Problems
+
 - **High Memory Usage**: Agent consuming excessive memory in large clusters
 - **Performance Degradation**: Slow metric collection and processing
 - **Resource Contention**: Agent components competing for cluster resources
 
 ### Symptoms to Watch For
+
 - High memory usage in `cloudzero-agent-server` container
 - Slow metric collection or processing
 - Pod restarts due to resource limits
@@ -226,22 +242,26 @@ Customers must whitelist the following endpoints:
 ### Scaling Solutions
 
 #### Federated Mode (Daemonset Mode)
+
 - **What it is**: Distributed agent deployment with sampling on each node
 - **How it works**: Local sampling allows efficient scaling across large clusters
 - **Configuration**: Enable federated flag in values to turn on daemonset mode
 - **Benefits**: Reduces centralized processing load, improves scalability
 
 #### Aggregator Scaling
+
 - Increase replica sizes on aggregator to accommodate larger volume of remote writes
 - Monitor aggregator performance and scale horizontally as needed
 
 ### Diagnostic Steps
+
 1. Monitor memory usage: `kubectl top pods`
 2. Check aggregator logs for performance issues
 3. Review sizing guide in docs directory
 4. Analyze cluster scale and workload patterns
 
 ### Resolution
+
 - Enable federated/daemonset mode for large clusters
 - Scale aggregator replicas based on cluster size
 - Refer to sizing guide in docs directory for resource planning
@@ -251,27 +271,33 @@ Customers must whitelist the following endpoints:
 ## Secret Management Problems
 
 ### Common Problems
+
 - **API Key Configuration**: Issues with Kubernetes secrets vs. direct values
 - **External Secret Management**: Problems with third-party secret solutions
 - **Secret Rotation**: Challenges with rotating API keys
 
 ### Supported Methods
+
 - **Kubernetes Native Secrets**: Standard secret resources
 - **Direct Values**: API key as direct value in configuration
 - **External Secret Managers**: Various third-party solutions (AWS Secrets Manager, etc.)
 
 ### Configuration Requirements
+
 For external secret management, ensure correct:
+
 - Pre-existing secret name
 - Secret file path
 - Other specific settings per secret management solution
 
 ### Diagnostic Steps
+
 1. **Validator Testing**: Validator fails install immediately if secret is bad
 2. **Check validator logs**: Look for secret-related test failures
 3. **Monitor shipper behavior**: Shipper holds data until good secret is provided
 
 ### Resolution
+
 - Validator will report test failure in logs if secret is invalid
 - Shipper supports dynamic secret rotation (no pod restart needed)
 - Refer to AWS Secrets Manager guide in docs for specific implementations
@@ -282,17 +308,21 @@ For external secret management, ensure correct:
 ## Compliance and Security Requirements
 
 ### Common Requirements
+
 - **Source Code Review**: Customers want to inspect agent code
 - **Security Scanning**: CVE scanning and security compliance validation
 - **Testing Transparency**: Understanding of testing practices
 
 ### CloudZero Agent Security
+
 - **Open Source**: Complete source code available at https://github.com/Cloudzero/cloudzero-agent
 - **Automated Security**: Security scans and compliance concerns are automated
 - **Transparency**: Full visibility into code, testing, and security practices
 
 ### Customer Guidance
+
 Direct customers to GitHub repository for:
+
 - Complete source code review
 - Security scanning results
 - Testing methodologies
@@ -303,26 +333,32 @@ Direct customers to GitHub repository for:
 ## Resource Customization Challenges
 
 ### Common Problems
+
 - **Sizing Confusion**: Difficulty determining appropriate resource limits
 - **Node Selector Issues**: Problems with node placement
 - **Tolerations**: Challenges with pod scheduling constraints
 
 ### Available Resources
+
 - **Sane Defaults**: Chart provides reasonable default resource limits
 - **Sizing Guide**: Comprehensive guide available in docs directory
 - **Configurable Values**: All resource settings exposed in values.yaml
 
 ### Scaling Considerations
+
 - **Cluster Scale**: Resource needs depend on cluster size and workloads
 - **Workload Patterns**: Different workload types may require different resources
 - **Customer Responsibility**: DevOps teams must define appropriate limits for their environment
 
 ### Monitoring and Observability
+
 Each service exposes endpoints for operations teams:
+
 - **Health Checks**: `/healthz` endpoint for service health
 - **Metrics**: `/metrics` endpoint for operational monitoring
 
 ### Resolution
+
 - Direct customers to sizing guide in docs directory
 - Emphasize that resource customization is environment-specific
 - Highlight available health and metrics endpoints for monitoring
@@ -332,16 +368,20 @@ Each service exposes endpoints for operations teams:
 ## Image Management for Private Registries
 
 ### Capability
+
 - **Image Mirroring**: Customers can mirror CloudZero agent image to private registries
 - **Single Image**: All agent utilities use a single image for simplified management
 - **Configurable Values**: Image configuration exposed in chart values
 
 ### Limitations
+
 - **Air-Gapped Systems**: Not supported - customers must have external connectivity
 - **Support Scope**: Limited support for air-gapped environments
 
 ### Configuration
+
 Customers can configure image settings in values.yaml:
+
 ```yaml
 image:
   repository: <private-registry>/cloudzero-agent
@@ -350,6 +390,7 @@ image:
 ```
 
 ### Resolution
+
 - Guide customers to configure image values for private registries
 - Clarify that air-gapped deployment is not supported
 - Emphasize need for external connectivity to CloudZero services
@@ -359,24 +400,29 @@ image:
 ## Missing cAdvisor Metrics
 
 ### Overview
-The `cloudzero-agent` must communicate with the Kubernetes cAdvisor API endpoint in order to function correct. This section helps diagnose issues with this communication. 
+
+The `cloudzero-agent` must communicate with the Kubernetes cAdvisor API endpoint in order to function correct. This section helps diagnose issues with this communication.
 
 **Users who see the `MISSING_REQUIRED_CADVISOR_METRICS` error in the Kubernetes Integration page should start here.**
 
 ### Common Problems
+
 - **Kubelet Proxy Issues**: API server cannot proxy to kubelet endpoints
 - **Port Configuration**: Non-standard kubelet ports blocking metric access
 - **Network Restrictions**: Network policies or firewalls preventing kubelet communication
 - **Management Platform Interference**: Cluster management tools (Rancher, Flux) interfering with kubelet proxy
 
 ### Symptoms to Watch For
+
 - Unable to access cAdvisor metrics
 - Container-level metrics missing from CloudZero platform
 - Kubelet health endpoint returning "NotFound" errors
 - Timeout errors when accessing node metrics
 
 ### Prerequisites
+
 Before troubleshooting, ensure:
+
 - Access to the customer's Kubernetes cluster via kubectl
 - Ability to run kubectl commands
 - Proper credentials for cluster access
@@ -386,6 +432,7 @@ Before troubleshooting, ensure:
 #### Step 1: Get a Node Name
 
 Run this command to get a node name for testing:
+
 ```bash
 NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
 echo $NODE
@@ -398,6 +445,7 @@ echo $NODE
 #### Step 2: Test Basic Kubelet Health
 
 Test if the API server can reach the kubelet health endpoint:
+
 ```bash
 kubectl get --raw "/api/v1/nodes/$NODE/proxy/healthz"
 ```
@@ -411,11 +459,13 @@ kubectl get --raw "/api/v1/nodes/$NODE/proxy/healthz"
 #### Step 3: Test cAdvisor Endpoint
 
 Test if cAdvisor metrics are accessible:
+
 ```bash
 kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | head -5
 ```
 
 **Expected output**: Prometheus-style metrics starting with:
+
 ```
 # HELP cadvisor_version_info...
 # TYPE cadvisor_version_info gauge
@@ -426,11 +476,13 @@ kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | head -5
 #### Step 4: Verify Kubelet Port
 
 Check that kubelet is using the standard port:
+
 ```bash
 kubectl get nodes $NODE -o yaml | grep -A10 "daemonEndpoint"
 ```
 
 **Expected output**:
+
 ```yaml
 daemonEndpoints:
   kubeletEndpoint:
@@ -442,6 +494,7 @@ daemonEndpoints:
 #### Step 5: Test Multiple Nodes
 
 Check if the issue affects all nodes or just one:
+
 ```bash
 # List all nodes
 kubectl get nodes
@@ -455,6 +508,7 @@ kubectl get --raw "/api/v1/nodes/<different-node-name>/proxy/healthz"
 #### Step 6: Check Network Policies
 
 Look for network policies that might block kubelet communication:
+
 ```bash
 kubectl get networkpolicies --all-namespaces
 ```
@@ -466,6 +520,7 @@ kubectl get networkpolicies --all-namespaces
 #### Step 7: Check for Management Platforms
 
 Look for common cluster management tools:
+
 ```bash
 # Check for Rancher
 kubectl get namespaces | grep -E "(cattle|fleet)"
@@ -479,6 +534,7 @@ kubectl get namespaces | grep -E "(rancher|flux|argocd)"
 #### Step 8: Check Node Addressing
 
 Verify nodes have proper network configuration:
+
 ```bash
 kubectl get nodes -o yaml | grep -A3 "addresses:"
 ```
@@ -492,6 +548,7 @@ kubectl get nodes -o yaml | grep -A3 "addresses:"
 If Steps 2 and 3 both fail, collect this information:
 
 1. **Error messages**:
+
    ```bash
    kubectl get --raw "/api/v1/nodes/$NODE/proxy/healthz" 2>&1
    kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" 2>&1
@@ -500,6 +557,7 @@ If Steps 2 and 3 both fail, collect this information:
 2. **Cluster type**: AWS (EKS), Google Cloud (GKE), Azure (AKS), or on-premises
 
 3. **Node information**:
+
    ```bash
    kubectl describe node $NODE
    ```
@@ -513,28 +571,33 @@ If Steps 2 and 3 both fail, collect this information:
 ### Common Patterns
 
 #### Pattern 1: Single Node Failure
+
 - Only one node fails tests
 - Other nodes work fine
 - **Likely cause**: Node-specific issue (resource contention, kubelet crash)
 
 #### Pattern 2: Cluster-Wide Failure
+
 - All nodes fail tests
 - Port 10250 is configured correctly
 - Management platforms present (Rancher, Flux, etc.)
 - **Likely cause**: Cluster management platform interfering with kubelet proxy
 
 #### Pattern 3: VPN/Network Issues
+
 - Commands timeout rather than return "NotFound"
 - Tests work from some locations but not others
 - **Likely cause**: Network connectivity or firewall restrictions
 
 ### Resolution
+
 - Work with customer's infrastructure team to resolve kubelet proxy issues
 - Verify network policies allow API server to kubelet communication
 - Check for cluster management platform configurations that may need adjustment
 - Ensure port 10250 is properly configured and accessible
 
 ### Notes
+
 - These tests are read-only and safe to run on production clusters
 - The `kubectl get --raw` commands may take several seconds to respond
 - VPN connections can interfere with test results
@@ -544,24 +607,29 @@ If Steps 2 and 3 both fail, collect this information:
 ## Missing Required KSM Metrics
 
 ### Overview
+
 The `cloudzero-agent` requires `kube-state-metrics` (KSM) to function correctly. KSM provides cluster-level metadata about Kubernetes resources such as pods, nodes, and deployments. This section helps diagnose issues with KSM metrics collection.
 
 **Users who see the `MISSING_REQUIRED_KSM_METRICS` error in the Kubernetes Integration page should start here.**
 
 ### Common Problems
+
 - **External KSM Configuration**: Customer using their own KSM deployment instead of the CloudZero-provided internal KSM
 - **Network Restrictions**: Network policies or firewalls preventing KSM communication
 - **KSM Not Running**: KSM pod not deployed or not running correctly
 - **Incorrect Scrape Configuration**: Agent not configured to scrape from the correct KSM endpoint
 
 ### Symptoms to Watch For
+
 - Unable to access kube-state-metrics
 - Pod-level metadata missing from CloudZero platform
 - Missing information about pod labels, resource requests, or limits
 - `MISSING_REQUIRED_KSM_METRICS` validation error in Kubernetes Integration page
 
 ### Prerequisites
+
 Before troubleshooting, ensure:
+
 - Access to the customer's Kubernetes cluster via kubectl
 - Ability to run kubectl commands in the cloudzero-agent namespace
 - Proper credentials for cluster access
@@ -571,6 +639,7 @@ Before troubleshooting, ensure:
 #### Step 1: Verify KSM Pod is Running
 
 Check if the CloudZero internal KSM pod is deployed and running:
+
 ```bash
 kubectl get pods -n cloudzero-agent -l app.kubernetes.io/component=metrics
 ```
@@ -580,6 +649,7 @@ kubectl get pods -n cloudzero-agent -l app.kubernetes.io/component=metrics
 **If no pods found**: The internal KSM may not be deployed. Check if customer is using their own KSM deployment.
 
 **If pod is not Running**: Check pod status and logs:
+
 ```bash
 kubectl describe pod -n cloudzero-agent <ksm-pod-name>
 kubectl logs -n cloudzero-agent <ksm-pod-name>
@@ -588,6 +658,7 @@ kubectl logs -n cloudzero-agent <ksm-pod-name>
 #### Step 2: Test KSM Endpoint Accessibility
 
 Verify that KSM metrics are accessible from within the cluster:
+
 ```bash
 # Get the KSM service name
 KSM_SVC=$(kubectl get svc -n cloudzero-agent -l app.kubernetes.io/component=metrics -o jsonpath='{.items[0].metadata.name}')
@@ -607,6 +678,7 @@ curl localhost:8080/metrics | grep kube_node_info
 #### Step 3: Verify Agent Can Reach KSM
 
 Test if the agent pod can communicate with the KSM service:
+
 ```bash
 # Get agent pod name
 AGENT_POD=$(kubectl get pod -n cloudzero-agent -l app.kubernetes.io/component=server -o jsonpath='{.items[0].metadata.name}')
@@ -625,6 +697,7 @@ kubectl exec -n cloudzero-agent $AGENT_POD -c cloudzero-agent-server-configmap-r
 #### Step 4: Check for External KSM Configuration
 
 Verify if customer is using their own KSM deployment:
+
 ```bash
 # Look for external KSM deployments
 kubectl get deployments --all-namespaces | grep -i kube-state-metrics
@@ -638,6 +711,7 @@ kubectl get configmap -n cloudzero-agent cloudzero-agent-server -o yaml | grep -
 #### Step 5: Verify Required Metrics Are Present
 
 Check that all required KSM metrics are being collected:
+
 ```bash
 # Port-forward to KSM service
 kubectl port-forward -n cloudzero-agent svc/$KSM_SVC 8080:8080 &
@@ -647,6 +721,7 @@ curl -s localhost:8080/metrics | grep -E "^(kube_node_info|kube_node_status_capa
 ```
 
 **Expected output**: Metrics for each of the following:
+
 - `kube_node_info`
 - `kube_node_status_capacity`
 - `kube_pod_info`
@@ -659,6 +734,7 @@ curl -s localhost:8080/metrics | grep -E "^(kube_node_info|kube_node_status_capa
 #### Step 6: Check Network Policies
 
 Look for network policies that might block KSM communication:
+
 ```bash
 kubectl get networkpolicies -n cloudzero-agent
 kubectl describe networkpolicy -n cloudzero-agent
@@ -673,16 +749,19 @@ kubectl describe networkpolicy -n cloudzero-agent
 If KSM metrics are not accessible after following the diagnostic steps, collect:
 
 1. **KSM pod status**:
+
    ```bash
    kubectl get pods -n cloudzero-agent -l app.kubernetes.io/component=metrics -o yaml
    ```
 
 2. **KSM pod logs**:
+
    ```bash
    kubectl logs -n cloudzero-agent <ksm-pod-name> --tail=100
    ```
 
 3. **Agent scrape configuration**:
+
    ```bash
    kubectl get configmap -n cloudzero-agent cloudzero-agent-server -o yaml
    ```
@@ -696,27 +775,32 @@ If KSM metrics are not accessible after following the diagnostic steps, collect:
 ### Common Patterns
 
 #### Pattern 1: Using External KSM
+
 - Customer has their own KSM deployment
 - CloudZero internal KSM is not running or not being scraped
 - **Resolution**: Reconfigure agent to use CloudZero internal KSM (recommended) or ensure external KSM is compatible
 
 #### Pattern 2: Network Policy Blocking
+
 - KSM pod is running but not reachable
 - Network policies blocking intra-namespace communication
 - **Resolution**: Update network policies to allow cloudzero-agent pods to communicate with KSM service
 
 #### Pattern 3: RBAC Permissions
+
 - KSM pod running but not collecting metrics
 - Permission denied errors in KSM logs
 - **Resolution**: Verify KSM service account has proper ClusterRole permissions
 
 ### Resolution
+
 - Ensure CloudZero internal KSM is deployed and running
 - Verify network policies allow communication between agent and KSM
 - Confirm agent scrape configuration targets the correct KSM endpoint
 - Check RBAC permissions for KSM service account
 
 ### Notes
+
 - These tests are read-only and safe to run on production clusters
 - The internal CloudZero KSM is configured with the minimal required metrics for optimal performance
 - Using external KSM deployments may require additional configuration and is not recommended
@@ -726,17 +810,20 @@ If KSM metrics are not accessible after following the diagnostic steps, collect:
 ## Cluster Data Not Ingested
 
 ### Overview
+
 For cluster data to appear in the CloudZero platform, the agent must successfully collect metrics AND those metrics must be combined with billing data from your cloud provider. This section addresses issues where cluster data cannot be ingested due to missing billing connections or configuration issues.
 
 **Users who see the `CLUSTER_DATA_NOT_INGESTED` error in the Kubernetes Integration page should start here.**
 
 ### Common Problems
+
 - **Missing Billing Connection**: Cloud provider billing integration not configured in CloudZero
 - **Incorrect Account Association**: Cluster cloud account not linked to CloudZero organization
 - **Billing Data Lag**: Cloud provider billing data not yet available (normal delay: 24-48 hours)
 - **Multi-Cloud Mismatch**: Cluster in different cloud provider than configured billing connections
 
 ### Symptoms to Watch For
+
 - Agent successfully deployed and sending metrics
 - `CLUSTER_DATA_NOT_INGESTED` validation error in Kubernetes Integration page
 - Cluster shows "ERROR" status in CloudZero platform (not PROVISIONING)
@@ -744,7 +831,9 @@ For cluster data to appear in the CloudZero platform, the agent must successfull
 - Cluster visible in backend but not showing in Explorer
 
 ### Prerequisites
+
 Before troubleshooting:
+
 - Verify the agent is successfully deployed (see [Missing cAdvisor Metrics](#missing-cadvisor-metrics) and [Missing Required KSM Metrics](#missing-required-ksm-metrics) sections first)
 - Identify which cloud provider hosts the cluster (AWS, GCP, Azure, etc.)
 - Know the cloud account ID where the cluster is running
@@ -754,6 +843,7 @@ Before troubleshooting:
 #### Step 1: Verify Agent is Sending Data
 
 First, confirm the agent itself is working correctly:
+
 ```bash
 # Check agent pods are running
 kubectl get pods -n cloudzero-agent
@@ -770,6 +860,7 @@ kubectl logs -n cloudzero-agent deployment/cloudzero-agent-aggregator -c shipper
 #### Step 2: Identify Cloud Provider and Account
 
 Determine where your cluster is running:
+
 ```bash
 # For AWS EKS clusters
 kubectl get nodes -o json | grep -i "provider.*aws" | head -1
@@ -785,6 +876,7 @@ kubectl get nodes -o yaml | grep -E "account|project" | head -5
 ```
 
 **Document**:
+
 - Cloud provider (AWS, GCP, or Azure)
 - Cloud account ID (AWS account ID, GCP project ID, or Azure subscription ID)
 - Cluster name
@@ -802,12 +894,14 @@ You can check your billing connection status directly in the CloudZero platform:
 4. Verify the cloud account ID (from Step 2) is included in the connection
 
 **If you need assistance**, contact your CloudZero Customer Success team with:
+
 - Your CloudZero organization name/ID
 - Cloud provider (AWS, GCP, or Azure)
 - Cloud account ID where cluster is running
 - Cluster name
 
 They can help verify:
+
 - Whether the specific cloud account is included in the billing connection
 - Whether billing data is being successfully ingested
 - Any configuration issues with the billing connection
@@ -817,12 +911,14 @@ They can help verify:
 #### Scenario 1: No Billing Connection Configured
 
 **Symptoms**:
+
 - New CloudZero customer or recently expanded to new cloud provider
 - Cluster shows ERROR status (not PROVISIONING)
 - No cost data visible for any resources in this cloud provider
 - No billing connection visible at https://app.cloudzero.com/organization/connections
 
 **Resolution**:
+
 1. Navigate to **https://app.cloudzero.com/organization/connections**
 2. Set up billing connection for your cloud provider (AWS, GCP, or Azure)
 3. Follow the on-screen instructions or CloudZero documentation for billing integration setup
@@ -832,6 +928,7 @@ They can help verify:
 **Alternatively**, contact your CloudZero Customer Success team for assistance with billing connection setup.
 
 **Typical timeline**:
+
 - Billing connection setup: Varies by cloud provider and permissions
 - First billing data available: 24-48 hours after setup
 - Cluster data ingestion: Within hours after billing data becomes available
@@ -839,12 +936,14 @@ They can help verify:
 #### Scenario 2: Billing Connection Exists but Wrong Cloud Provider
 
 **Symptoms**:
+
 - Other clusters from different cloud provider working correctly
 - New cluster in different cloud provider showing ERROR status
 - Example: Existing AWS billing connection at https://app.cloudzero.com/organization/connections, but new cluster is in GCP
 - Missing billing connection for the cloud provider where cluster is deployed
 
 **Resolution**:
+
 1. Navigate to **https://app.cloudzero.com/organization/connections**
 2. Set up billing connection for the additional cloud provider
 3. Follow the on-screen instructions to configure appropriate permissions and integrations
@@ -857,12 +956,14 @@ They can help verify:
 #### Scenario 3: Cloud Account Not Associated with Billing Connection
 
 **Symptoms**:
+
 - Billing connection exists for cloud provider at https://app.cloudzero.com/organization/connections
 - Other clusters in same cloud provider working correctly
 - New cluster in different cloud account showing ERROR status
 - Cloud account ID from Step 2 not found in existing billing connection
 
 **Resolution**:
+
 1. Navigate to **https://app.cloudzero.com/organization/connections**
 2. Review your existing billing connection for the cloud provider
 3. Verify the cloud account ID is included in the billing connection
@@ -876,6 +977,7 @@ They can help verify:
 #### Scenario 4: Normal Billing Data Lag (PROVISIONING Status)
 
 **Symptoms**:
+
 - Brand new cluster deployment (< 48 hours)
 - Agent successfully deployed and sending metrics
 - Billing connection correctly configured
@@ -883,6 +985,7 @@ They can help verify:
 
 **Resolution**:
 This is expected behavior:
+
 1. Cloud providers typically have 24-48 hour lag for billing data
 2. Clusters will show PROVISIONING status until first billing data arrives and is processed
 3. No action needed - cluster will automatically become healthy once billing data is available
@@ -930,10 +1033,12 @@ Before escalating to CloudZero Support:
 - [ ] If ERROR status: Ready to contact support immediately
 
 If cluster shows ERROR status (not PROVISIONING):
+
 - Contact CloudZero Support immediately with the information listed above
 - Support will verify billing connection configuration and account associations
 
 ### Notes
+
 - **Normal Status**: New clusters show PROVISIONING status for 24-48 hours until billing data becomes available - this is expected
 - **ERROR Status**: Indicates a billing connection configuration issue that requires immediate attention
 - **Multi-Cloud**: Each cloud provider requires its own billing connection configuration
@@ -945,37 +1050,44 @@ If cluster shows ERROR status (not PROVISIONING):
 ## Quick Reference: First Steps for Common Issues
 
 ### Network Connectivity Problems
+
 1. Check CloudZero Service Side DB for validator output
 2. Test connectivity to api.cloudzero.com and customer S3 bucket
 3. Review network policies and egress restrictions
 
 ### Certificate/Webhook Issues
+
 1. Look for extra istio/linkerd containers in webhook pods
 2. Check validator logs for certificate validation failures
 3. Test webhook endpoint with mock requests
 
 ### Deployment Automation Problems
+
 1. Verify customers are using minimal value overrides
 2. Check for schema validation errors
 3. Recommend helm template approach for static deployments
 
 ### Performance/Scale Issues
+
 1. Monitor memory usage in cloudzero-agent-server container
 2. Consider enabling federated/daemonset mode
 3. Scale aggregator replicas as needed
 
 ### Secret Management Issues
+
 1. Check validator logs for secret validation failures
 2. Verify secret configuration matches chosen management method
 3. Monitor shipper logs for authentication errors
 
 ### Missing cAdvisor Metrics
+
 1. Test kubelet health endpoint with `kubectl get --raw "/api/v1/nodes/$NODE/proxy/healthz"`
 2. Test cAdvisor metrics endpoint with `kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor"`
 3. Check for cluster management platforms (Rancher, Flux) that may interfere with cAdvisor access
 4. Verify kubelet port configuration (should be 10250)
 
 ### Missing Required KSM Metrics
+
 1. Verify KSM pod is running with `kubectl get pods -n cloudzero-agent -l app.kubernetes.io/component=metrics`
 2. Test KSM endpoint accessibility with port-forward and curl
 3. Verify agent can reach KSM service from within the cluster
@@ -983,6 +1095,7 @@ If cluster shows ERROR status (not PROVISIONING):
 5. Verify required metrics are present (kube_node_info, kube_pod_info, etc.)
 
 ### Cluster Data Not Ingested
+
 1. Verify agent is deployed and sending metrics successfully
 2. Identify cloud provider and account ID where cluster is running
 3. Check billing connections at https://app.cloudzero.com/organization/connections
@@ -995,11 +1108,13 @@ If cluster shows ERROR status (not PROVISIONING):
 ## Escalation Guidelines
 
 ### When to Escalate
+
 - Customer reports data not appearing in CloudZero platform after 10 minutes
 - Persistent certificate issues after following troubleshooting steps
 - Performance issues in large clusters after attempting scaling solutions
 
 ### Information to Gather
+
 - Cluster size and workload characteristics
 - Deployment method (ArgoCD, Flux, Karpenter, etc.)
 - Network policy configurations
@@ -1007,6 +1122,7 @@ If cluster shows ERROR status (not PROVISIONING):
 - Error logs from validator, shipper, and webhook components
 
 ### Support Resources
+
 - CloudZero Service Side DB for validator output
 - Customer S3 bucket monitoring (visible within 10 minutes)
 - GitHub repository for code review and security documentation
@@ -1020,6 +1136,7 @@ When working with customers experiencing issues, gather the following informatio
 ### Essential Customer Information
 
 #### 1. **Cluster Details**
+
 ```bash
 # Get cluster name and basic info
 kubectl cluster-info
@@ -1034,6 +1151,7 @@ kubectl top pods -n cloudzero-agent
 ```
 
 #### 2. **Issue Description**
+
 - **Symptoms**: What exactly is not working?
 - **Timeline**: When did the issue start?
 - **Changes**: Any recent deployments or configuration changes?
@@ -1041,6 +1159,7 @@ kubectl top pods -n cloudzero-agent
 - **Error Messages**: Exact error messages from logs or UI
 
 #### 3. **Chart and Configuration Details**
+
 ```bash
 # Get currently deployed chart version
 helm list -n cloudzero-agent
@@ -1055,6 +1174,7 @@ helm history cloudzero-agent -n cloudzero-agent
 **Request**: Ask customer to provide their values override file (with API keys redacted)
 
 #### 4. **Screenshots and Visual Evidence**
+
 - CloudZero dashboard showing missing data
 - Kubernetes dashboard or kubectl output
 - Error messages from deployment tools
@@ -1063,6 +1183,7 @@ helm history cloudzero-agent -n cloudzero-agent
 ### Pod and Container Investigation
 
 #### 5. **List All Pods and Their Status**
+
 ```bash
 # Get all CloudZero resources (pods, services, deployments, jobs)
 kubectl get all -n cloudzero-agent
@@ -1078,6 +1199,7 @@ kubectl get pods -n cloudzero-agent --field-selector=status.phase!=Running
 ```
 
 **What a healthy deployment looks like:**
+
 ```
 # Expected pods in a successful deployment:
 # - cloudzero-agent-aggregator-* (3 replicas, 2/2 containers each)
@@ -1092,6 +1214,7 @@ kubectl get pods -n cloudzero-agent --field-selector=status.phase!=Running
 ```
 
 #### 6. **Container Logs Collection**
+
 ```bash
 # Get logs from main application containers
 kubectl logs -n cloudzero-agent deployment/cloudzero-agent-aggregator -c collector --tail=100
@@ -1116,6 +1239,7 @@ kubectl logs -n cloudzero-agent deployment/cloudzero-agent-aggregator -c collect
 ```
 
 #### 7. **Container Inspection and Debugging**
+
 ```bash
 # Inspect container configuration
 kubectl describe pod -n cloudzero-agent <pod-name>
@@ -1130,6 +1254,7 @@ kubectl exec -n cloudzero-agent <pod-name> -c collector -- /bin/sh
 ### Infrastructure and Environment Assessment
 
 #### 8. **Secret Management Investigation**
+
 ```bash
 # Check if secrets exist (don't expose values)
 kubectl get secrets -n cloudzero-agent
@@ -1139,11 +1264,13 @@ kubectl describe secret -n cloudzero-agent cloudzero-agent-api-key
 ```
 
 **Questions to ask**:
+
 - What secrets manager are you using? (Kubernetes native, AWS Secrets Manager, HashiCorp Vault, etc.)
 - How are secrets rotated?
 - Are there any secret management policies or automation?
 
 #### 9. **Network Policies and Security**
+
 ```bash
 # Check for network policies
 kubectl get networkpolicies -n cloudzero-agent
@@ -1159,12 +1286,14 @@ kubectl get mutatingadmissionwebhook
 ```
 
 **Questions to ask**:
+
 - Are you using network policies?
 - Are there any firewall rules or security groups blocking traffic?
 - Are you using service mesh (Istio, Linkerd, Consul Connect)?
 - Are there any policy agents (OPA Gatekeeper, Kyverno, Falco)?
 
 #### 10. **Service Mesh and Policy Agents**
+
 ```bash
 # Check for Istio
 kubectl get pods -n istio-system
@@ -1187,6 +1316,7 @@ kubectl describe pod -n cloudzero-agent <pod-name> | grep -E "(istio|linkerd|con
 ```
 
 #### 11. **Connectivity and DNS Testing**
+
 ```bash
 # Test external connectivity
 kubectl run test-connectivity --image=curlimages/curl --rm -it -- curl -v https://api.cloudzero.com/healthz
@@ -1201,6 +1331,7 @@ kubectl run test-internal --image=curlimages/curl --rm -it -- curl -v http://clo
 ### Additional Diagnostic Commands
 
 #### 12. **Resource and Performance Analysis**
+
 ```bash
 # Check resource quotas
 kubectl get resourcequota -n cloudzero-agent
@@ -1215,6 +1346,7 @@ kubectl describe clusterrolebinding cloudzero-agent
 ```
 
 #### 13. **Events and Cluster Health**
+
 ```bash
 # Get recent events
 kubectl get events -n cloudzero-agent --sort-by='.lastTimestamp'

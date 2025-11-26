@@ -13,15 +13,18 @@ The CloudZero Agent defaults to 3 replicas for both the aggregator and webhook s
 The default resource requests and limits account for how the agent components actually behave:
 
 **Aggregator collector container:**
+
 - Memory grows during metric collection, then drops sharply after flushing to disk
 - Limits must accommodate these periodic spikes, not just average usage
 - Default: 512Mi request, 768Mi limit
 
 **Aggregator shipper container:**
+
 - Memory stays low except during brief spikes when loading metrics for transmission
 - Default: 256Mi request, 512Mi limit
 
 **Webhook server:**
+
 - Load varies with cluster activity (pod churn rate)
 - High pod churn (frequent creates/deletes) requires more resources
 - Default: 256Mi request, 512Mi limit
@@ -85,7 +88,7 @@ components:
     replicas: 3
 
   webhookServer:
-    replicas: 3  # Minimum of 2 strongly recommended
+    replicas: 3 # Minimum of 2 strongly recommended
 ```
 
 **When to increase:** Large clusters (100+ nodes) or very high pod churn may need more replicas for capacity.
