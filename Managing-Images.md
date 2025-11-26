@@ -2,18 +2,18 @@
 
 ## Introduction
 
-The CloudZero Agent uses **4 different container images** to provide its functionality. Some organizations require private repositories for all images in their cluster for security, compliance, or network isolation reasons. These organizations will need to mirror all four images to their private registry and configure the CloudZero Agent to use those mirrored images.
+The CloudZero Agent uses **5 different container images** to provide its functionality. Some organizations require private repositories for all images in their cluster for security, compliance, or network isolation reasons. These organizations will need to mirror all five images to their private registry and configure the CloudZero Agent to use those mirrored images.
 
 ## Image Version Requirements
 
 Each chart release uses specific versions of each image, and the chart has only been tested in that exact configuration. Using other versions is **not tested or supported** and may result in unexpected behavior or failures.
 
-- **CloudZero Agent image**: The version will be the same as the chart version (e.g., chart version 1.2.7 uses image tag 1.2.7)
+- **CloudZero Agent image**: The version will be the same as the chart version (e.g., chart version 1.2.9 uses image tag 1.2.9)
 - **Other images**: There is no relation between the chart version and the third-party image versions
 
 **Important**: Version numbers will change with each chart release. Always check the current `values.yaml` file for the exact version numbers corresponding to your chart release.
 
-## The Four CloudZero Agent Images
+## The Five CloudZero Agent Images
 
 ### 1. CloudZero Agent (Main Component)
 
@@ -37,7 +37,7 @@ As well as other miscellaneous tools.
 
 **Purpose**: The Prometheus server that scrapes metrics from various sources in your cluster.
 
-**Default Image**: `quay.io/prometheus/prometheus`
+**Default Image**: `quay.io/prometheus/prometheus:v3.7.3`
 
 **Configuration Path**: `components.prometheus.image`
 
@@ -47,11 +47,13 @@ As well as other miscellaneous tools.
 - Stores metrics temporarily before they're processed by the CloudZero Agent
 - Provides the metrics collection infrastructure
 
+**Note**: Prometheus is not used when `components.agent.mode` is set to `"clustered"`. In clustered mode, Grafana Alloy is used instead.
+
 ### 3. Prometheus Config Reloader
 
 **Purpose**: A sidecar container that watches for Prometheus configuration changes and reloads Prometheus when needed.
 
-**Default Image**: `quay.io/prometheus-operator/prometheus-config-reloader:v0.84.0`
+**Default Image**: `quay.io/prometheus-operator/prometheus-config-reloader:v0.87.0`
 
 **Configuration Path**: `components.prometheusReloader.image`
 
@@ -61,11 +63,13 @@ As well as other miscellaneous tools.
 - Automatically reloads Prometheus when configuration is updated
 - Ensures Prometheus stays in sync with configuration changes
 
+**Note**: The Prometheus Config Reloader is only used when Prometheus is deployed (i.e., when `components.agent.mode` is not set to `"clustered"`). In clustered mode with Alloy, configuration reloading is handled differently.
+
 ### 4. Kube State Metrics
 
 **Purpose**: Exposes Kubernetes object state as Prometheus metrics.
 
-**Default Image**: `registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.16.0`
+**Default Image**: `registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.17.0`
 
 **Configuration Path**: `kubeStateMetrics.image`
 
@@ -76,6 +80,27 @@ As well as other miscellaneous tools.
 - Essential for cost attribution and resource monitoring
 
 **Note**: Kube State Metrics uses a different configuration structure because it's implemented as a Helm subchart. This means we don't have the same level of control to integrate it seamlessly into our configuration system as we do with the other components.
+
+### 5. Grafana Alloy
+
+**Purpose**: A modern observability data collector that can replace Prometheus in clustered mode deployments. Alloy provides better performance and native horizontal scalability compared to Prometheus.
+
+**Default Image**: `docker.io/grafana/alloy:v1.11.3`
+
+**Configuration Path**: `components.agent.clusteredNode.image`
+
+**What it does**:
+
+- Collects metrics from various sources in your cluster using the River configuration language
+- Provides native horizontal scalability through clustering support
+- Offers better performance characteristics than Prometheus for high-scale deployments
+- Forwards metrics to the CloudZero aggregator for processing
+
+**When it's used**:
+
+- Alloy is only used when `components.agent.mode` is set to `"clustered"`
+- In other deployment modes (agent, server, federated), Prometheus is used instead
+- The clustered mode is EXPERIMENTAL and provides an alternative to Prometheus for metrics collection
 
 ## Mirroring Images to Private Registry
 
@@ -110,6 +135,9 @@ components:
   agent:
     image:
       repository: example.com/cloudzero-agent/cloudzero-agent
+    clusteredNode:
+      image:
+        repository: example.com/grafana/alloy
   prometheus:
     image:
       repository: example.com/prometheus/prometheus
@@ -173,7 +201,7 @@ If images fail to pull due to authentication:
 
 ```bash
 # Test registry access from a pod
-kubectl run test-pod --image=example.com/cloudzero-agent/cloudzero-agent:1.2.7 \
+kubectl run test-pod --image=example.com/cloudzero-agent/cloudzero-agent:1.2.9 \
   --rm -it --restart=Never --image-pull-policy=Always
 
 # Check if pull secret is correctly configured
@@ -200,6 +228,6 @@ kubectl get pod <pod-name> -n cloudzero -o yaml | grep -A 5 imagePullSecrets
 
 ```bash
 # Test from within the cluster
-kubectl run registry-test --image=example.com/cloudzero-agent/cloudzero-agent:1.2.7 \
+kubectl run registry-test --image=example.com/cloudzero-agent/cloudzero-agent:1.2.9 \
   --rm -it --restart=Never --image-pull-policy=Always
 ```
