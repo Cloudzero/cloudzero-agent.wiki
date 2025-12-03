@@ -6,7 +6,7 @@ This document explains horizontal pod autoscaling (HPA) for CloudZero Agent comp
 
 The CloudZero Agent has four primary components:
 
-1. **Webhook Server** - Processes admission requests for resource changes
+1. **Webhook Server** - Processes admission requests for label and resource identifier capture
 2. **CloudZero Agent** (Prometheus) - Scrapes and collects metrics
 3. **Aggregator** - Processes and ships collected data
 4. **KSM** (Kube State Metrics) - Exposes Kubernetes object state as metrics
@@ -18,10 +18,12 @@ Of these, the **webhook server** and **KSM** are the most common to experience r
 The CloudZero Agent (in its default configuration) uses Prometheus as its metrics collection engine. Historically, scaling the agent meant manually tuning resource requests and limits on a per-cluster basis. This works, but every cluster is different - the defaults are relatively high for most clusters yet may be insufficient for extremely large ones.
 
 **When scaling up has been needed:**
+
 - Large clusters with many nodes and/or pods
 - High-churn environments where pods are frequently created and destroyed
 
 **When scaling down would help:**
+
 - Development and staging clusters that mirror production configuration but have fraction of the workload
 - Ephemeral clusters used for testing or CI/CD
 
@@ -43,11 +45,11 @@ With autoscaling enabled, the HPA can scale components down to a single replica 
 
 Because Alloy supports automatic scaling, we've been able to **significantly reduce Alloy's default resource allocation** compared to Prometheus:
 
-| Resource        | Prometheus Defaults | Alloy Defaults |
-| --------------- | ------------------- | -------------- |
-| Memory request  | 512Mi               | 256Mi          |
-| Memory limit    | 1024Mi              | 512Mi          |
-| CPU request     | 250m                | 50m            |
+| Resource       | Prometheus Defaults | Alloy Defaults |
+| -------------- | ------------------- | -------------- |
+| Memory request | 512Mi               | 256Mi          |
+| Memory limit   | 1024Mi              | 512Mi          |
+| CPU request    | 250m                | 50m            |
 
 Alloy's defaults are half the memory and one-fifth the CPU of Prometheus. If demand increases, the HPA automatically adds replicas. This approach provides better resource efficiency across the full range of cluster sizes.
 
@@ -149,8 +151,8 @@ defaults:
 components:
   webhookServer:
     autoscaling:
-      minReplicas: 2  # Override: never scale below 2
-      maxReplicas: 5  # Override: cap at 5 replicas
+      minReplicas: 2 # Override: never scale below 2
+      maxReplicas: 5 # Override: cap at 5 replicas
 ```
 
 ## Full Configuration Options
@@ -213,11 +215,11 @@ components:
   webhookServer:
     resources:
       requests:
+        memory: "64Mi"
+        cpu: "25m"
+      limits:
         memory: "128Mi"
         cpu: "50m"
-      limits:
-        memory: "256Mi"
-        cpu: "100m"
     autoscaling:
       enabled: true
       minReplicas: 1
@@ -272,7 +274,7 @@ components:
     mode: clustered
     resources:
       requests:
-        memory: "1Gi"  # Sized for your cluster
+        memory: "1Gi" # Sized for your cluster
         cpu: "500m"
       limits:
         memory: "2Gi"
@@ -280,7 +282,7 @@ components:
     autoscaling:
       enabled: true
       minReplicas: 1
-      maxReplicas: 5  # Safety net for spikes
+      maxReplicas: 5 # Safety net for spikes
 ```
 
 ## For Webhook Server: Horizontal Scaling is Fine
@@ -301,7 +303,7 @@ components:
         memory: "512Mi"
         cpu: "250m"
     autoscaling:
-      enabled: true  # Let HPA handle scaling
+      enabled: true # Let HPA handle scaling
 ```
 
 The only scenario where you hit a wall is when scaled down to a single replica - at that point, if the single replica is still oversized for your needs, you'll need to lower the resource requests.
@@ -403,7 +405,7 @@ components:
   webhookServer:
     autoscaling:
       enabled: true
-      minReplicas: 2  # Always maintain at least 2 replicas
+      minReplicas: 2 # Always maintain at least 2 replicas
       maxReplicas: 10
 ```
 
