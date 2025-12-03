@@ -13,19 +13,27 @@ The CloudZero Agent has four primary components:
 
 Of these, the **webhook server** and **KSM** are the most common to experience resource pressure in large or high-activity clusters.
 
-## The Prometheus Scaling Problem
+## Historical Scaling Challenges
 
-Historically, scaling the CloudZero Agent meant manually tuning resource requests and limits on a per-cluster basis. This works, but every cluster is different - the defaults are relatively high for most clusters yet may be insufficient for extremely large ones.
+The CloudZero Agent (in its default configuration) uses Prometheus as its metrics collection engine. Historically, scaling the agent meant manually tuning resource requests and limits on a per-cluster basis. This works, but every cluster is different - the defaults are relatively high for most clusters yet may be insufficient for extremely large ones.
 
-A key limitation is that **Prometheus doesn't scale horizontally by simply adding replicas**. Setting `replicas: 3` on Prometheus doesn't distribute the work - it causes each replica to do all the work independently, effectively tripling resource consumption with no benefit. The supported path to horizontal Prometheus scaling is [sharding](https://prometheus.io/docs/prometheus/latest/federation/), where different Prometheus instances scrape different targets. This isn't feasible for CloudZero because it would require per-cluster configuration that we cannot automate.
+**When scaling up has been needed:**
+- Large clusters with many nodes and/or pods
+- High-churn environments where pods are frequently created and destroyed
+
+**When scaling down would help:**
+- Development and staging clusters that mirror production configuration but have fraction of the workload
+- Ephemeral clusters used for testing or CI/CD
+
+A key limitation is that **Prometheus doesn't scale horizontally by simply adding replicas**. Setting `replicas: 3` doesn't distribute the work - it causes each replica to do all the work independently, effectively tripling resource consumption with no benefit. The supported path to horizontal Prometheus scaling is [sharding](https://prometheus.io/docs/prometheus/latest/federation/), where different Prometheus instances scrape different targets. This isn't feasible for CloudZero because it would require per-cluster configuration that we cannot automate.
 
 ## Enter Alloy: True Horizontal Scaling
 
-Version 1.2.9 introduces experimental support for Grafana Alloy as an alternative to Prometheus. One of Alloy's key advantages is **native horizontal scalability** - replicas can dynamically join and leave a cluster, with work automatically distributed among them. As demand increases or decreases, the HPA can start up or shut down replicas as needed, and the workload rebalances automatically.
+Version 1.2.9 introduces experimental support for Alloy as an alternative to Prometheus. One of Alloy's key advantages is **native horizontal scalability** - replicas can dynamically join and leave a cluster, with work automatically distributed among them. As demand increases or decreases, the HPA can start up or shut down replicas as needed, and the workload rebalances automatically.
 
 ## Scaling Down: The Overlooked Benefit
 
-While scaling up to meet high demand is the problem most people think about, **scaling down to meet low demand is equally valuable**. The default CloudZero Agent configuration runs 3 replicas of the webhook server - appropriate for typical production clusters, but overkill for development environments, staging clusters, or any cluster with low activity.
+While scaling up to meet high demand is the problem most people think about, **scaling down to meet low demand is equally valuable**. The default CloudZero Agent configuration runs 3 replicas of the webhook server. This default provides redundancy (surviving node failures), spreads load across availability zones, and handles typical production workloads - but it's overkill for development environments, staging clusters, or any cluster with low activity.
 
 With autoscaling enabled, the HPA can scale components down to a single replica during quiet periods. This means:
 
@@ -55,9 +63,9 @@ The webhook server processes admission requests for every resource create, updat
 
 **Scaling behavior**: This is the component CloudZero controls directly, so scaling is straightforward. Work is distributed across replicas, so horizontal scaling provides real benefits.
 
-## Grafana Alloy (Experimental)
+## Alloy (Experimental)
 
-Grafana Alloy is an alternative to Prometheus for metrics collection, available when `components.agent.mode` is set to `clustered`.
+Alloy is an alternative to Prometheus for metrics collection, available when `components.agent.mode` is set to `clustered`.
 
 **Status**: Experimental (may change in future releases)
 
