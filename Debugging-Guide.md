@@ -1,3 +1,5 @@
+# CloudZero Agent Debugging Guide
+
 This guide helps you diagnose and resolve CloudZero Agent issues. Start with what you see (the symptom), follow the diagnostic steps, and find the resolution.
 
 ## How to Use This Document
@@ -632,51 +634,18 @@ kubectl describe pod -n <namespace><pod-name>
 
 **Common causes and resolutions:**
 
-**A. Application configuration error**
+**A. OOMKilled (Out of Memory)**
 
-Log pattern:
-
-```
-{"level":"fatal","error":"failed to validate settings: <specific error>","time":"...","message":"failed to load settings"}
-```
-
-Examples of specific errors:
-
-```
-failed to auto-detect cloud environment: failed to detect cloud provider: no cloud provider detected
-missing required parameter: apiKey
-invalid configuration: port must be a positive integer
-```
-
-Resolution:
-
-- Review application logs for specific error
-- Check values-override.yaml for configuration issues
-- Verify all required secrets exist
-- Check API key validity
-- For cloud detection errors, ensure `region` is set in your values
-
-**B. OOMKilled (Out of Memory)**
-
-`kubectl get pods` shows `OOMKilled` in STATUS column (or `CrashLoopBackOff` after restart):
+`kubectl get pods` typically shows `CrashLoopBackOff` in STATUS column (OOMKilled is rarely visible directly in STATUS as it transitions quickly to CrashLoopBackOff after restart):
 
 ```text
-NAME                                             READY   STATUS             RESTARTS      AGE
-cz-agent-cz-aggregator-559944f94f-rlwdm          2/3     OOMKilled          3 (50s ago)   3m21s
-cz-agent-cz-aggregator-559944f94f-dcktl          2/3     CrashLoopBackOff   3 (30s ago)   2m2s
+NAME                                              READY   STATUS             RESTARTS      AGE
+cloudzero-agent-cz-server-7d4f8b9c6-rlwdm         0/1     CrashLoopBackOff   3 (50s ago)   3m21s
 ```
 
-`kubectl describe pod` shows the termination reason. If the container just terminated:
+**To confirm OOMKilled**, use `kubectl describe pod/$POD_NAME` to check the termination reason. Look for **Exit Code 137** which indicates SIGKILL (128 + 9), typically from the OOM killer.
 
-```text
-    State:          Terminated
-      Reason:       OOMKilled
-      Exit Code:    137
-      Started:      Wed, 10 Dec 2025 00:15:47 -0500
-      Finished:     Wed, 10 Dec 2025 00:16:02 -0500
-```
-
-If the container has restarted and is now `CrashLoopBackOff`, OOMKilled appears in "Last State":
+The Reason field may show `OOMKilled` explicitly, or simply `Error`, depending on the container runtime:
 
 ```text
     State:          Waiting
@@ -684,47 +653,33 @@ If the container has restarted and is now `CrashLoopBackOff`, OOMKilled appears 
     Last State:     Terminated
       Reason:       OOMKilled
       Exit Code:    137
-      Started:      Wed, 10 Dec 2025 00:15:47 -0500
-      Finished:     Wed, 10 Dec 2025 00:16:02 -0500
+      Started:      Fri, 12 Dec 2025 09:46:29 -0500
+      Finished:     Fri, 12 Dec 2025 09:46:29 -0500
 ```
 
-`kubectl get events` shows the BackOff warning:
+**Key indicator:** Exit Code 137 confirms OOMKilled even if Reason shows "Error" instead of "OOMKilled".
 
-```text
-21s    Warning   BackOff   pod/cz-agent-cz-aggregator-559944f94f-g24d9   Back-off restarting failed container cz-agent-cz-aggregator-collector in pod cz-agent-cz-aggregator-559944f94f-g24d9_cza(d800b70a-05ba-4d18-95e0-d7f4f03a7844)
-```
+`kubectl get events` may show additional context:
 
-**Note:** Exit Code 137 = 128 + 9 (SIGKILL from OOM killer).
+**Example:** The agent-server is the most common component to experience OOMKilled due to large cluster size or low memory limits.
 
-**Example:** Collector or backfill jobs may be OOMKilled due to large cluster size or low memory limits.
-
-Resolution - increase memory limits for the specific container:
+Resolution - increase memory limits for the agent-server container:
 
 ```yaml
-# values-override.yaml - for collector container
+# values-override.yaml - for agent-server container
 components:
-  aggregator:
-    collector:
-      resources:
-        limits:
-          memory: "4Gi"  # Increase memory limit
-        requests:
-          memory: "2Gi"
-
-# For shipper container
-components:
-  aggregator:
-    shipper:
-      resources:
-        limits:
-          memory: "2Gi"
-        requests:
-          memory: "512Mi"
+  agent:
+    resources:
+      # Increase memory request and limit
+      requests:
+        memory: "1Gi"
+      limits:
+        memory: "2Gi"
 ```
 
 For very large clusters, consider [federated mode](#high-memory-usage).
 
-**C. Liveness probe failing**
+**B. Liveness probe failing**
 
 Event message:
 
@@ -1690,9 +1645,6 @@ kubectl delete secret -n <namespace>cloudzero-agent-api-key
 kubectl create secret generic cloudzero-agent-api-key \
   --from-literal=api-key=<your-api-key> \
   -n cloudzero-agent
-
-# Restart pods to pick up new secret
-kubectl rollout restart deployment -n cloudzero-agent
 ```
 
 **E. Data being collected but not shipped**
@@ -2036,7 +1988,7 @@ kubectl get svc -n <namespace> -l app.kubernetes.io/component=metrics -o yaml | 
 kubectl get endpoints -n cloudzero-agent
 ```
 
-**Common issue (Priceline case):** Kustomize deployments can break label selectors, causing the KSM service to route traffic to wrong pods (agent-server, aggregator, etc.) instead of just KSM.
+**Common issue:** Kustomize deployments can break label selectors, causing the KSM service to route traffic to wrong pods (agent-server, aggregator, etc.) instead of just KSM.
 
 **Step 6: Check Network Policies**
 
