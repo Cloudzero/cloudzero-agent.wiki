@@ -458,4 +458,4 @@ For related topics, see:
 - [Pod Disruption Budgets](Pod-Disruption-Budgets.md) - Availability during node maintenance
 - [Webhook Server](Webhook-Server.md) - Detailed webhook server documentation
 - [KSM in the CloudZero Agent](KSM-in-the-CloudZero-Agent.md) - KSM component details
-- [Monitoring the CloudZero Agent](Monitoring-the-CloudZero-Agent.md) - Performance monitoring is cool!
+- [Monitoring the CloudZero Agent](Monitoring-the-CloudZero-Agent.md) - Performance monitoring
