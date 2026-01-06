@@ -40,8 +40,8 @@ These defaults work for typical clusters, but you may want to adjust them based 
 Check what your pods are actually consuming:
 
 ```bash
-kubectl top pod -n cloudzero -l app.kubernetes.io/component=aggregator
-kubectl top pod -n cloudzero -l app.kubernetes.io/component=webhook-server
+kubectl top pod -n cloudzero-agent -l app.kubernetes.io/part-of=cloudzero-agent,app.kubernetes.io/name=aggregator
+kubectl top pod -n cloudzero-agent -l app.kubernetes.io/part-of=cloudzero-agent,app.kubernetes.io/name=webhook-server
 ```
 
 Monitor over time to capture the full pattern, including memory spikes during flush/ship operations.

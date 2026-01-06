@@ -152,8 +152,7 @@ Customers must whitelist the following endpoints:
    }
    ```
 
-   Save it as `admission-review.json` in your current directory.
-   3. **Run the curl command** again:
+   Save it as `admission-review.json` in your current directory. 3. **Run the curl command** again:
 
    ```bash
    curl -k -X POST https://<webhook-service>.<namespace>.svc:443/validate \
@@ -641,7 +640,7 @@ Before troubleshooting, ensure:
 Check if the CloudZero internal KSM pod is deployed and running:
 
 ```bash
-kubectl get pods -n cloudzero-agent -l app.kubernetes.io/component=metrics
+kubectl get pods -n cloudzero-agent -l app.kubernetes.io/name=ksm
 ```
 
 **Expected output**: One pod named similar to `cloudzero-agent-cloudzero-state-metrics-*` with status `Running`
@@ -661,7 +660,7 @@ Verify that KSM metrics are accessible from within the cluster:
 
 ```bash
 # Get the KSM service name
-KSM_SVC=$(kubectl get svc -n cloudzero-agent -l app.kubernetes.io/component=metrics -o jsonpath='{.items[0].metadata.name}')
+KSM_SVC=$(kubectl get svc -n cloudzero-agent -l app.kubernetes.io/name=ksm -o jsonpath='{.items[0].metadata.name}')
 echo "KSM Service: $KSM_SVC"
 
 # Port-forward to test locally
@@ -681,10 +680,10 @@ Test if the agent pod can communicate with the KSM service:
 
 ```bash
 # Get agent pod name
-AGENT_POD=$(kubectl get pod -n cloudzero-agent -l app.kubernetes.io/component=server -o jsonpath='{.items[0].metadata.name}')
+AGENT_POD=$(kubectl get pod -n cloudzero-agent -l app.kubernetes.io/part-of=cloudzero-agent,app.kubernetes.io/name=server -o jsonpath='{.items[0].metadata.name}')
 
 # Get KSM service name
-KSM_SVC=$(kubectl get svc -n cloudzero-agent -l app.kubernetes.io/component=metrics -o jsonpath='{.items[0].metadata.name}')
+KSM_SVC=$(kubectl get svc -n cloudzero-agent -l app.kubernetes.io/name=ksm -o jsonpath='{.items[0].metadata.name}')
 
 # Test connectivity from agent pod
 kubectl exec -n cloudzero-agent $AGENT_POD -c cloudzero-agent-server-configmap-reload -- wget -O - "http://$KSM_SVC.cloudzero-agent.svc.cluster.local:8080/metrics" | wc -l
@@ -751,7 +750,7 @@ If KSM metrics are not accessible after following the diagnostic steps, collect:
 1. **KSM pod status**:
 
    ```bash
-   kubectl get pods -n cloudzero-agent -l app.kubernetes.io/component=metrics -o yaml
+   kubectl get pods -n cloudzero-agent -l app.kubernetes.io/name=ksm -o yaml
    ```
 
 2. **KSM pod logs**:
@@ -1088,7 +1087,7 @@ If cluster shows ERROR status (not PROVISIONING):
 
 ### Missing Required KSM Metrics
 
-1. Verify KSM pod is running with `kubectl get pods -n cloudzero-agent -l app.kubernetes.io/component=metrics`
+1. Verify KSM pod is running with `kubectl get pods -n cloudzero-agent -l app.kubernetes.io/name=ksm`
 2. Test KSM endpoint accessibility with port-forward and curl
 3. Verify agent can reach KSM service from within the cluster
 4. Check for external KSM deployments that might conflict

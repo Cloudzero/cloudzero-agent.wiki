@@ -864,7 +864,7 @@ Resolution:
 1. Verify webhook pods are running and ready:
 
 ```bash
-kubectl get pods -n <namespace> -l app.kubernetes.io/name=webhook
+kubectl get pods -n <namespace> -l app.kubernetes.io/part-of=cloudzero-agent,app.kubernetes.io/name=webhook-server
 # Expect: All pods show READY 1/1 (or 2/2 with Istio sidecar), STATUS Running
 ```
 
@@ -878,7 +878,7 @@ kubectl get endpoints -n <namespace> <release>-cz-webhook
 3. Check webhook pod logs for startup errors:
 
 ```bash
-kubectl logs -n <namespace> -l app.kubernetes.io/name=webhook --tail=50
+kubectl logs -n <namespace> -l app.kubernetes.io/part-of=cloudzero-agent,app.kubernetes.io/name=webhook-server --tail=50
 ```
 
 4. Test connectivity from within the cluster:
@@ -926,7 +926,7 @@ This configuration:
 
 ```bash
 # Verify webhook pod container count (2/2 = has sidecar, 1/1 = no sidecar)
-kubectl get pods -n <namespace> -l app.kubernetes.io/component=webhook-server
+kubectl get pods -n <namespace> -l app.kubernetes.io/part-of=cloudzero-agent,app.kubernetes.io/name=webhook-server
 
 # Check if namespace has Istio injection enabled
 kubectl get namespace cloudzero-agent -o jsonpath='{.metadata.labels.istio-injection}'
@@ -1212,7 +1212,7 @@ The CloudZero agent uses `failurePolicy: Ignore`, which means an unreachable web
 
 ```bash
 # Check webhook pod status
-kubectl get pods -n <namespace> -l app.kubernetes.io/name=webhook-server
+kubectl get pods -n <namespace> -l app.kubernetes.io/part-of=cloudzero-agent,app.kubernetes.io/name=webhook-server
 
 # Check webhook endpoints
 kubectl get endpoints -n <namespace>| grep webhook
@@ -1912,7 +1912,7 @@ The CloudZero agent requires kube-state-metrics (KSM) to provide cluster-level m
 **Step 1: Verify KSM Pod is Running**
 
 ```bash
-kubectl get pods -n <namespace> -l app.kubernetes.io/component=metrics
+kubectl get pods -n <namespace> -l app.kubernetes.io/name=ksm
 ```
 
 Expected output: One pod named similar to `<release>-cz-ksm-*` with status `Running`
@@ -1930,7 +1930,7 @@ kubectl logs -n <namespace> <ksm-pod-name>
 
 ```bash
 # Get the KSM service name
-KSM_SVC=$(kubectl get svc -n <namespace> -l app.kubernetes.io/component=metrics -o jsonpath='{.items[0].metadata.name}')
+KSM_SVC=$(kubectl get svc -n <namespace> -l app.kubernetes.io/name=ksm -o jsonpath='{.items[0].metadata.name}')
 echo "KSM Service: $KSM_SVC"
 
 # Port-forward to test locally
@@ -1948,10 +1948,10 @@ If you see connection errors: Network policy or service configuration issue.
 
 ```bash
 # Get server pod name (use release name to filter)
-SERVER_POD=$(kubectl get pod -n <namespace> -l app.kubernetes.io/name=server -o jsonpath='{.items[0].metadata.name}')
+SERVER_POD=$(kubectl get pod -n <namespace> -l app.kubernetes.io/part-of=cloudzero-agent,app.kubernetes.io/name=server -o jsonpath='{.items[0].metadata.name}')
 
 # Get KSM service name
-KSM_SVC=$(kubectl get svc -n <namespace> -l app.kubernetes.io/component=metrics -o jsonpath='{.items[0].metadata.name}')
+KSM_SVC=$(kubectl get svc -n <namespace> -l app.kubernetes.io/name=ksm -o jsonpath='{.items[0].metadata.name}')
 
 # Test connectivity from server pod to KSM
 kubectl exec -n <namespace> $SERVER_POD -c cloudzero-agent-alloy -- \
@@ -1982,7 +1982,7 @@ This is critical - a misconfigured selector can route traffic to wrong pods:
 
 ```bash
 # Get the KSM service selector
-kubectl get svc -n <namespace> -l app.kubernetes.io/component=metrics -o yaml | grep -A5 selector
+kubectl get svc -n <namespace> -l app.kubernetes.io/name=ksm -o yaml | grep -A5 selector
 
 # Verify endpoints point to KSM pod only
 kubectl get endpoints -n cloudzero-agent

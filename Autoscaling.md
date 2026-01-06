@@ -342,10 +342,10 @@ If not installed, the HPA will remain at `minReplicas` and log warnings about mi
 
 ```bash
 # See current replicas and targets
-kubectl get hpa -n cloudzero
+kubectl get hpa -n cloudzero-agent
 
 # Detailed HPA status including events
-kubectl describe hpa -n cloudzero
+kubectl describe hpa -n cloudzero-agent
 ```
 
 Example output:
@@ -358,7 +358,7 @@ cz-agent-cloudzero-agent-ws       Deployment/cz-agent-cloudzero-agent-ws       4
 ## Watch Scaling Events
 
 ```bash
-kubectl get events -n cloudzero --watch --field-selector reason=SuccessfulRescale
+kubectl get events -n cloudzero-agent --watch --field-selector reason=SuccessfulRescale
 ```
 
 ## Prometheus Metrics

@@ -174,10 +174,10 @@ If you see "ImagePullBackOff" or "ErrImagePull" errors:
 
 ```bash
 # Check pod status
-kubectl get pods -n cloudzero
+kubectl get pods -n cloudzero-agent
 
 # Check pod events
-kubectl describe pod <pod-name> -n cloudzero
+kubectl describe pod <pod-name> -n cloudzero-agent
 
 # Check if pull secrets are correct
 kubectl get secret my-registry-secret -o yaml
@@ -192,7 +192,7 @@ Verify your values file is being applied correctly:
 helm get values cloudzero-agent
 
 # Verify image repositories in running pods
-kubectl get pod <pod-name> -n cloudzero -o jsonpath='{.spec.containers[*].image}'
+kubectl get pod <pod-name> -n cloudzero-agent -o jsonpath='{.spec.containers[*].image}'
 ```
 
 #### 3. Authentication Issues
@@ -214,14 +214,14 @@ kubectl get secret my-registry-secret -o jsonpath='{.data.\.dockerconfigjson}' |
 
 ```bash
 # Check all running containers and their images
-kubectl get pods -n cloudzero -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.containers[*].image}{"\n"}{end}'
+kubectl get pods -n cloudzero-agent -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.containers[*].image}{"\n"}{end}'
 ```
 
 #### 2. Verify Pull Secrets Are Applied
 
 ```bash
 # Check if pull secrets are present in pod specs
-kubectl get pod <pod-name> -n cloudzero -o yaml | grep -A 5 imagePullSecrets
+kubectl get pod <pod-name> -n cloudzero-agent -o yaml | grep -A 5 imagePullSecrets
 ```
 
 #### 3. Test Registry Connectivity
