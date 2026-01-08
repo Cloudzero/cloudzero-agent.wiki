@@ -56,7 +56,7 @@ defaults:
   podDisruptionBudget:
     enabled: false
 kubeStateMetrics:
-  podDisruptionBudget: {}
+  podDisruptionBudget: null
 ```
 
 #### Option B: Disable PDBs individually
@@ -74,7 +74,7 @@ components:
     podDisruptionBudget:
       enabled: false
 kubeStateMetrics:
-  podDisruptionBudget: {}
+  podDisruptionBudget: null
 ```
 
 ### Step 2: Apply the changes
@@ -98,7 +98,7 @@ helm upgrade <release-name> ./helm -f your-values.yaml
 #   podDisruptionBudget:
 #     enabled: false
 # kubeStateMetrics:
-#   podDisruptionBudget: {}
+#   podDisruptionBudget: null
 ```
 
 ```bash
