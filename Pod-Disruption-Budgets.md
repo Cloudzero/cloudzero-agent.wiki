@@ -40,18 +40,33 @@ However, this also means:
 - **Node draining is blocked**: The PDB prevents pods from being evicted during node maintenance
 - **Cluster upgrades may be delayed**: The autoscaler cannot drain nodes with these pods
 
-## Solution: Temporarily Disable PDBs During Maintenance
+## Autoscaling: A Partial Solution
 
-The Kubernetes documentation provides a recommended solution for this scenario: set PDB with maxUnavailable=0, establish an understanding that the cluster operator needs to consult you before termination, and when contacted, prepare for downtime and delete the PDB to indicate readiness for disruption, then recreate it afterwards.
+If you're using [autoscaling](Autoscaling.md) with clustered mode (`components.agent.mode: clustered`), the metrics collection component (Alloy) can scale horizontally and handle pod disruptions gracefully. This eliminates the PDB concern for metrics collection.
 
-### Step 1: Disable PDBs temporarily
+However, Kube State Metrics (KSM) currently cannot scale horizontally in the same way, so the KSM PDB remains a consideration. We are actively working on improving this situation.
 
-You can disable all PDBs in two ways:
+## Choosing Your Approach
 
-#### Option A: Disable all PDBs globally
+There are two valid approaches to handling PDBs, depending on your environment and tolerance for brief data gaps:
+
+### Option 1: Keep PDBs Enabled, Disable Temporarily for Maintenance (Default)
+
+This is the default configuration and is appropriate when:
+
+- You require uninterrupted metrics collection
+- Brief gaps in data are unacceptable for your use case
+- You can coordinate maintenance windows with CloudZero Agent updates
+
+With this approach, temporarily disable PDBs before planned maintenance, then re-enable them afterwards. The [Kubernetes documentation](https://kubernetes.io/docs/tasks/run-application/configure-pdb/#think-about-how-your-application-reacts-to-disruptions) recommends this pattern: establish an understanding that the cluster operator needs to consult you before termination, and when contacted, prepare for downtime and delete the PDB to indicate readiness for disruption, then recreate it afterwards.
+
+#### Step 1: Disable PDBs
+
+You can disable PDBs globally or individually:
+
+**Disable all PDBs globally:**
 
 ```yaml
-# Disable all PDBs for maintenance
 defaults:
   podDisruptionBudget:
     enabled: false
@@ -59,10 +74,9 @@ kubeStateMetrics:
   podDisruptionBudget: null
 ```
 
-#### Option B: Disable PDBs individually
+**Or disable PDBs individually:**
 
 ```yaml
-# Disable specific component PDBs
 components:
   agent:
     podDisruptionBudget:
@@ -77,33 +91,54 @@ kubeStateMetrics:
   podDisruptionBudget: null
 ```
 
-### Step 2: Apply the changes
+#### Step 2: Apply and perform maintenance
 
 ```bash
 helm upgrade <release-name> ./helm -f your-values.yaml
 ```
 
-### Step 3: Perform your maintenance operation
+Then perform your maintenance operation (cluster upgrades, node patching, node draining, etc.).
 
-- Cluster upgrades
-- Node patching
-- Node draining
-- Any other operations that require pod eviction
+#### Step 3: Re-enable PDBs
 
-### Step 4: Re-enable PDBs after maintenance
+Remove or comment out the PDB overrides from your values file, then apply again:
+
+```bash
+helm upgrade <release-name> ./helm -f your-values.yaml
+```
+
+### Option 2: Permanently Disable PDBs
+
+Permanently disabling some or all PDBs is a **valid choice** for many environments. This is particularly appropriate when:
+
+- You use node autoscalers like **Karpenter** where nodes are frequently added and removed
+- You prefer automated cluster operations over manual coordination
+- **You can tolerate brief gaps in data collection** (typically a few minutes during pod migrations)
+
+**Understanding the trade-offs:**
+
+When a pod is evicted without a PDB, there will be a brief window where that component is unavailable. The impact varies by component:
+
+- **KSM metrics**: KSM collects point-in-time Kubernetes object state. Brief gaps are generally less impactful because this data represents current state rather than sampled measurements. The main concern is short-lived pods that might be missed entirely during the gap.
+
+- **cAdvisor metrics**: These are time-series samples collected at regular intervals. Missing samples can affect accuracy of resource utilization calculations. If you enable clustered mode with autoscaling, this concern is eliminated since Alloy handles disruptions gracefully.
+
+**Recommended configuration for environments with frequent node churn:**
 
 ```yaml
-# Disable all PDBs for maintenance
-# defaults:
-#   podDisruptionBudget:
-#     enabled: false
-# kubeStateMetrics:
-#   podDisruptionBudget: null
+# Use clustered mode with autoscaling for metrics collection
+components:
+  agent:
+    mode: clustered
+    autoscaling:
+      enabled: true
+
+# Disable the KSM PDB to allow automated node draining
+kubeStateMetrics:
+  podDisruptionBudget: null
 ```
 
-```bash
-helm upgrade <release-name> ./helm -f your-values.yaml
-```
+This configuration gives you the best of both worlds: horizontally-scalable metrics collection that handles disruptions gracefully, combined with automated KSM pod migration at the cost of occasional brief gaps in KSM data.
 
 ## Troubleshooting
 
@@ -133,12 +168,21 @@ If you encounter issues where PDBs prevent node draining:
 
 ## Best Practices
 
+**If using Option 1 (temporary PDB disabling):**
+
 1. **Plan maintenance windows**: Coordinate with your team before disabling PDBs
-2. **Re-enable promptly**: Always re-enable PDBs after maintenance to prevent accidental scaling
+2. **Re-enable promptly**: Always re-enable PDBs after maintenance to prevent accidental data gaps
 3. **Monitor during maintenance**: Ensure CloudZero functionality is restored after PDBs are re-enabled
 4. **Document the process**: Keep track of when PDBs are disabled and re-enabled
+
+**If using Option 2 (permanent PDB disabling):**
+
+1. **Use clustered mode**: Enable `components.agent.mode: clustered` with autoscaling to minimize the impact of pod disruptions on metrics collection
+2. **Monitor for data gaps**: Be aware that KSM data may have brief gaps during node migrations
+3. **Consider your workload**: If you have many short-lived pods, the brief KSM gaps may cause some pods to be missed entirely
 
 ## References
 
 - [Kubernetes Pod Disruption Budgets Documentation](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/)
 - [Single-instance Stateful Applications](https://kubernetes.io/docs/tasks/run-application/configure-pdb/#think-about-how-your-application-reacts-to-disruptions)
+- [Autoscaling](Autoscaling.md) - Horizontal pod autoscaling for CloudZero Agent components
