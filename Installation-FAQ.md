@@ -14,7 +14,7 @@ This document provides guidance on common challenges customers face when install
 8. [Image Management for Private Registries](#image-management-for-private-registries)
 9. [Missing cAdvisor Metrics](#missing-cadvisor-metrics)
 10. [Missing Required KSM Metrics](#missing-required-ksm-metrics)
-11. [Cluster Data Not Ingested](#cluster-data-not-ingested)
+11. [Cluster Data Not Ingested](#cluster-data-not-ingested) / [Invalid Billing Connection](#invalid-billing-connection)
 12. [Quick Reference: First Steps for Common Issues](#quick-reference-first-steps-for-common-issues)
 13. [Escalation Guidelines](#escalation-guidelines)
 14. [Comprehensive Troubleshooting Guide: Information Collection](#comprehensive-troubleshooting-guide-information-collection)
@@ -806,6 +806,7 @@ If KSM metrics are not accessible after following the diagnostic steps, collect:
 
 ---
 
+<a name="invalid-billing-connection"></a>
 ## Cluster Data Not Ingested
 
 ### Overview
