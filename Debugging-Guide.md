@@ -252,6 +252,14 @@ Find your symptom below, then follow the link to the debugging procedure.
 | Data stopped flowing                        | [Data Pipeline Diagnostics](#data-pipeline-diagnostics) |
 | Some metrics missing                        | [Data Pipeline Diagnostics](#data-pipeline-diagnostics) |
 
+### Configuration Issues
+
+| What You See                                            | Go To                                                             |
+| ------------------------------------------------------- | ----------------------------------------------------------------- |
+| `provided region does not match detected region`        | [Configuration Diagnostics](#configuration-diagnostics)           |
+| `provided account ID does not match detected account ID`| [Configuration Diagnostics](#configuration-diagnostics)           |
+| Duplicate deployments or stale resources                | [Deployment Integrity Diagnostics](#deployment-integrity-diagnostics) |
+
 ### Service Mesh Issues
 
 | What You See                | Go To                                                 |
@@ -1262,6 +1270,194 @@ spec:
 
 **Note:** The CloudZero agent is designed to be non-blocking. The webhook only observes resources for cost allocation - it never denies requests. If the webhook is unavailable, cost allocation data may be incomplete but cluster operations continue normally.
 
+#### Webhook Storage Write Failures
+
+**Symptom:** Webhook pods restarting, or `"failed to write data to storage"` messages in webhook logs
+
+**Error message patterns:**
+
+```json
+{
+  "level": "error",
+  "error": "context canceled",
+  "message": "failed to write data to storage"
+}
+```
+
+At fatal level (triggers pod restart):
+
+```json
+{
+  "level": "fatal",
+  "message": "storage write create failure"
+}
+```
+
+TLS handshake timeouts on inbound connections:
+
+```
+TLS handshake error from 10.0.0.1:12345: read tcp 10.0.0.2:8443->10.0.0.1:12345: i/o timeout
+```
+
+**What's happening:** The webhook receives Kubernetes admission requests (resource create/update/delete events), extracts metadata, and writes it to its internal storage. When this write fails, the webhook logs an error and discards the event. If the failure occurs at a critical point during initialization or persistence, the webhook logs a fatal error and the container restarts.
+
+A small number of these errors (a few per day) is usually transient and not concerning -- network hiccups, API server load spikes, or brief connectivity interruptions can all cause isolated failures. The webhook will process the next event normally.
+
+**When to investigate:**
+
+- Fatal-level `"storage write create failure"` messages causing repeated restarts
+- Persistent `"context canceled"` errors on every write attempt
+- TLS handshake timeouts appearing in bursts
+
+**Common causes and resolutions:**
+
+**A. Network policy or firewall interference**
+
+If a NetworkPolicy is blocking traffic to the webhook on port 8443, legitimate admission requests will time out during the TLS handshake.
+
+Resolution: Verify network policies allow the Kubernetes API server to reach the webhook service on port 8443. See [Webhook Unreachable / API Server Latency](#webhook-unreachable--api-server-latency) for a NetworkPolicy example.
+
+**B. API server under heavy load**
+
+When the cluster's API server is overloaded, it may send admission requests but then cancel the context before the webhook can respond, resulting in `"context canceled"` errors.
+
+Resolution: This is a cluster-wide issue, not specific to the CloudZero Agent. Check API server health and latency metrics. Consider spreading admission webhooks across fewer resources if the cluster has many mutating/validating webhooks.
+
+**C. Webhook resource limits too low**
+
+If the webhook is CPU-throttled or nearing its memory limit, it may not process requests quickly enough, leading to timeouts.
+
+Resolution:
+
+```yaml
+# values-override.yaml
+components:
+  webhookServer:
+    resources:
+      limits:
+        cpu: "1000m"
+        memory: "512Mi"
+      requests:
+        cpu: "250m"
+        memory: "128Mi"
+```
+
+### Configuration Diagnostics
+
+#### Region or Account ID Mismatch
+
+**Symptom:** Webhook and shipper pods log warnings about mismatched region or account ID on every startup
+
+**Error message patterns:**
+
+```json
+{
+  "level": "warn",
+  "provided": "US East 1",
+  "detected": "us-east-1",
+  "message": "provided region does not match detected region"
+}
+```
+
+```json
+{
+  "level": "warn",
+  "provided": "1234567890",
+  "detected": "0987654321",
+  "message": "provided account ID does not match detected account ID"
+}
+```
+
+**What's happening:** The agent includes a component called the Scout that automatically detects the cloud region and account ID from the cluster environment (AWS instance metadata, Azure IMDS, GCP metadata server, etc.). When you also provide these values in the Helm configuration, the agent compares them against what the Scout detects. If they don't match, it logs a warning.
+
+This matters because the region and account ID are attached to every metric the agent ships. If they're wrong, the downstream pipeline can't match metrics to the correct billing records, which means cost attribution won't work properly. The agent will continue to run -- it uses the provided values, not the detected ones -- but the data it sends may be unusable.
+
+**Common causes:**
+
+**A. Region naming format mismatch**
+
+Cloud providers use multiple naming conventions for regions. A typical example is Azure, which has display names (`Germany West Central`), programmatic names (`germanywestcentral`), and short names (`gwc`). The agent expects the programmatic name.
+
+For Azure regions, a full list of programmatic names is available at: https://learn.microsoft.com/en-us/azure/reliability/regions-list
+
+For AWS, the programmatic name is what you see in the console URL or `aws configure` (e.g., `us-east-1`).
+
+**B. Wrong account/subscription ID**
+
+The configured ID doesn't match the account the cluster actually runs in. This can happen when configuration is copied between environments (e.g., staging values applied to production, or one subscription's ID used for a cluster in a different subscription).
+
+**Resolution: Use the Scout**
+
+The simplest fix is to remove the `cloudAccountId` and `region` values from your configuration entirely and let the Scout detect them automatically:
+
+```yaml
+# values-override.yaml
+# Just provide the cluster name -- the Scout handles the rest
+clusterName: "my-cluster"
+# cloudAccountId: <removed>
+# region: <removed>
+```
+
+The Scout works in most cloud environments (AWS, Azure, GCP). If the Scout cannot detect these values -- for example, in an on-premises cluster or an environment where the metadata service is blocked -- the agent will fail to start and enter `CrashLoopBackOff`. There is no silent failure mode where the agent runs with bad values. This makes it safe to try: if it works, you're done; if it doesn't, you'll know immediately and can add the values back.
+
+If you prefer to set the values explicitly, verify them against what the Scout detects (visible in the warning logs) and ensure you're using the cloud provider's programmatic region name.
+
+### Deployment Integrity Diagnostics
+
+#### Dual or Stale Deployments
+
+**Symptom:** Two sets of pods for the same component, or old resources coexisting with new ones
+
+```text
+NAME                                             READY   STATUS    RESTARTS   AGE
+cz-agent-cz-aggregator-xxxxx-yyyyy               2/2     Running   0          2d
+cz-agent-cz-aggregator-xxxxx-zzzzz               2/2     Running   0          2d
+my-release-cz-aggregator-aaaaa-bbbbb              2/2     Running   0          1h
+my-release-cz-aggregator-aaaaa-ccccc              2/2     Running   0          1h
+```
+
+**What's happening:** The cluster has resources from two different Helm releases (or two different deployment methods) for the same agent. This typically happens when:
+
+- The Helm release name was changed during an upgrade
+- The deployment method changed (e.g., from direct `helm install` to ArgoCD) without cleaning up the old release
+- A migration was started but not completed
+
+Running two copies of the agent against the same cluster wastes resources and can cause metric duplication.
+
+**Diagnostic:**
+
+```bash
+# Check for multiple Helm releases
+helm list -n <namespace>
+
+# Check for resources with different release labels
+kubectl get deployments -n <namespace> --show-labels
+
+# Look for deployments with different release name prefixes
+kubectl get deployments -n <namespace>
+```
+
+**Resolution:**
+
+1. Identify which deployment is the current/intended one (usually the newer one)
+2. Remove the stale deployment:
+
+```bash
+# If it's a Helm release
+helm uninstall <old-release-name> -n <namespace>
+
+# If resources were applied directly (e.g., kubectl apply)
+kubectl delete deployment -n <namespace> <old-deployment-name>
+kubectl delete service -n <namespace> <old-service-name>
+# ... repeat for all stale resources
+```
+
+3. Verify only one set of agent resources remains:
+
+```bash
+kubectl get all -n <namespace>
+```
+
 ### Network Diagnostics
 
 #### Cannot Reach CloudZero API
@@ -1498,6 +1694,24 @@ Resolution:
 - Check CloudZero Service Side DB for S3 bucket configuration
 - Verify API key has access to generate presigned URLs
 - Contact CloudZero support if bucket configuration issue
+
+**E. Transient connection resets**
+
+Log pattern (single occurrence, followed by successful uploads):
+
+```json
+{
+  "level": "error",
+  "error": "Put \"https://cz-live-container-analysis-<ORGID>.s3.amazonaws.com/...\": use of closed network connection",
+  "message": "failed to upload file"
+}
+```
+
+A single `"use of closed network connection"` or `"connection reset by peer"` error that self-resolves on the next shipper cycle (typically 10 minutes later) is almost always a transient network issue -- a NAT gateway resetting an idle connection, a load balancer timeout, or a brief connectivity interruption.
+
+**How to distinguish transient from persistent:** Check whether the shipper's subsequent upload cycles succeeded. In the shipper logs, each cycle logs the number of files processed. If the very next cycle after the error shows successful uploads, the issue was transient and no action is needed.
+
+If the errors are persistent (appearing on every cycle or multiple consecutive cycles), the issue is likely a network policy, firewall rule, or proxy configuration problem. See causes A-D above.
 
 #### Internal Component Communication Failures
 
@@ -1893,6 +2107,52 @@ kubectl get namespaces | grep -E "(rancher|flux|argocd)"
 - Verify network policies allow API server to kubelet communication (port 10250)
 - Check cluster management platform configurations
 - Ensure port 10250 is properly configured and accessible
+
+#### cAdvisor Metrics Present But Container Labels Empty
+
+**Symptom:** cAdvisor metrics are being scraped successfully, but the `container`, `image`, and `name` labels are empty on all metrics. Cost attribution to individual containers doesn't work.
+
+When querying cAdvisor metrics directly, you see:
+
+```
+# Labels empty -- no container attribution possible:
+container_cpu_usage_seconds_total{container="",image="",name="",...} 1.234
+
+# What healthy labels look like:
+container_cpu_usage_seconds_total{container="collector",image="ghcr.io/cloudzero/cloudzero-agent:1.2.10",name="k8s_collector_...",...} 1.234
+```
+
+**What's happening:** Kubernetes removed built-in Docker support (Dockershim) in version 1.24. The kubelet's embedded cAdvisor relies on the container runtime's CRI interface to populate container metadata labels. When Docker is the runtime and Dockershim is gone, cAdvisor can still collect CPU/memory/network metrics from cgroups, but it can't query Docker for the container name, image, and other metadata. The result is metrics with empty identity labels.
+
+This only affects clusters where:
+- The container runtime is Docker (`docker://` in `kubectl get nodes -o wide`)
+- The Kubernetes version is 1.24 or later
+
+Clusters running **containerd** or **CRI-O** are not affected.
+
+**Diagnostic:**
+
+```bash
+# Check container runtime
+kubectl get nodes -o wide
+# Look at the CONTAINER-RUNTIME column
+# docker://20.10.x  = affected
+# containerd://1.x.x = not affected
+# cri-o://1.x.x      = not affected
+
+# Verify labels are empty by querying one node's cAdvisor endpoint
+NODE=$(kubectl get nodes -o jsonpath='{.items[0].metadata.name}')
+kubectl get --raw "/api/v1/nodes/$NODE/proxy/metrics/cadvisor" | grep container_cpu_usage_seconds_total | head -5
+# Check whether container="" and image="" in the output
+```
+
+**Resolution:**
+
+Two options, in order of preference:
+
+1. **Migrate the container runtime to containerd** (recommended long-term). This is the direction the Kubernetes ecosystem has moved. Most managed Kubernetes services (EKS, AKS, GKE) have already defaulted to containerd for new clusters.
+
+2. **Deploy a standalone cAdvisor DaemonSet** (quickest fix). A standalone cAdvisor can query Docker directly and populate the labels. This is a reasonable workaround while planning a runtime migration.
 
 #### Missing KSM Metrics
 
@@ -2386,7 +2646,23 @@ components:
           memory: "2Gi"
 ```
 
-**For detailed sizing guidance**, see: `docs/sizing-guide.md`
+**For detailed sizing guidance**, see the [Sizing Guide](../../helm/docs/sizing-guide.md), which provides recommendations based on cluster size and workload characteristics. As a general rule, set memory limits to at least **1.2x the observed peak usage** to handle spikes during garbage collection and metric ingestion bursts. In highly dynamic environments -- clusters with frequent autoscaling, heavy job scheduling, or rapid pod churn -- you may want to set this even higher, as the server's memory usage can spike significantly above its steady-state baseline.
+
+**D. KSM connection resets as a secondary indicator**
+
+When the Prometheus server is under memory pressure, it may drop connections from kube-state-metrics during garbage collection pauses or when approaching its memory limit. This shows up in KSM logs as:
+
+```json
+{
+  "level": "error",
+  "error": "write tcp 10.0.0.5:8080->10.0.0.3:54321: write: connection reset by peer",
+  "message": "Failed to write metrics"
+}
+```
+
+The server IP in the error (the remote end resetting the connection) will match the agent-server pod's IP. KSM itself is healthy -- it's the server that's dropping the connection.
+
+If you see these errors in KSM logs, check the server's memory usage. Resolving the server's memory pressure (by increasing its limits) will also resolve the KSM connection resets. There's no need to adjust KSM's configuration separately.
 
 #### Slow Webhook Response Times
 
@@ -3105,18 +3381,48 @@ The script creates a timestamped directory with all collected data and automatic
 
 ```text
 cloudzero-diagnostics-20240115-103000/
-├── metadata.txt
-├── helm-list.txt
-├── get-all.txt
-├── describe-all.txt
-├── events.txt
-├── network-policies.yaml
-├── service-mesh-detection.txt
-├── scrape-config-info.txt
-├── cadvisor-metrics.txt
-├── <pod>-<container>-logs.txt (for each container)
-└── job-<name>-logs.txt (for each job)
+├── metadata.txt                          # Cluster context, namespace, collection time
+├── command-results.txt                   # Success/failure of each collection command
+├── nodes.txt                             # Node list with runtime, version, roles
+├── helm-list.txt                         # Helm release info (empty for GitOps deployments)
+├── get-all.txt                           # kubectl get all (quick status overview)
+├── describe-all.txt                      # kubectl describe all (detailed pod info)
+├── top-pods.txt                          # Current resource usage
+├── events.txt                            # Recent cluster events
+├── get-secrets.txt                       # Secret names (not contents)
+├── secret-sizes.txt                      # Secret byte sizes
+├── get-configmaps.txt                    # ConfigMap names
+├── network-policies.yaml                 # Network policies in namespace
+├── service-mesh-detection.txt            # Istio/Linkerd/Consul detection
+├── scrape-config-info.txt                # Prometheus or Alloy scrape configuration
+├── cadvisor-metrics.txt                  # Raw cAdvisor metrics from one node
+├── <pod>-<container>-logs.txt            # Current and previous logs per container
+└── <job-pod>-<container>-logs.txt        # Job container logs (helmless, backfill, etc.)
 ```
+
+**Recommended analysis order:** When reviewing Anaximander output, work through the files in this order -- each step builds context for the next:
+
+1. **`metadata.txt`** -- Establish the basics: which cluster, which namespace, when the data was collected
+2. **`command-results.txt`** -- Check if any collection commands failed; `[FAILED]` entries mean incomplete data
+3. **`nodes.txt`** -- Understand the cluster: node count, Kubernetes version, container runtime (containerd vs Docker), cloud provider
+4. **`get-all.txt`** -- Quick health check: are all pods Running, all containers ready, restart counts reasonable?
+5. **`describe-all.txt`** -- Detailed inspection: resource limits, container states, OOMKilled history, events per pod
+6. **`top-pods.txt`** -- Compare actual usage against limits; check the [Sizing Guide](../../helm/docs/sizing-guide.md) for expected ranges
+7. **`events.txt`** -- Look for OOMKilled, FailedScheduling, Unhealthy, BackOff, FailedMount events
+8. **`helm-list.txt`** -- Chart version and release status (empty is normal for ArgoCD/FluxCD deployments)
+9. **Pod log files** -- Error and fatal messages; check server, webhook, aggregator (both collector and shipper containers), and init container (validator) logs
+10. **Everything else** -- Secrets, network policies, service mesh, scrape config, cAdvisor metrics
+
+**The helmless job log** (`<release>-helmless-*-helmless-logs.txt`) is particularly useful for diagnostics. It outputs the effective Helm values that were applied to the installation, including:
+
+- `cloudAccountId` and `region` -- the configured values (compare against Scout-detected values in webhook/shipper logs)
+- `clusterName` -- the configured cluster name
+- Resource requests and limits for each component
+- `existingSecretName` -- where the API key comes from
+- Node affinity rules and tolerations
+- Any custom configuration
+
+This makes it possible to understand the full configuration even when `helm get values` isn't available (e.g., GitOps deployments).
 
 **Important:** Review the archive contents before sharing to ensure no sensitive information is included. The script collects Helm values which may contain configuration details.
 
@@ -3198,6 +3504,12 @@ helm uninstall cloudzero-agent -n cloudzero-agent
 | `FailedScheduling`                   | Resource constraints or node selector     | [Pending Pod Diagnostics](#pending-pod-diagnostics)                  |
 | `connection reset by peer`           | Istio STRICT mTLS blocking non-mesh pod   | [Service Mesh Diagnostics](#service-mesh-diagnostics)                |
 | `NR filter_chain_not_found`          | Istio rejecting plain HTTP (expects mTLS) | [Service Mesh Diagnostics](#service-mesh-diagnostics)                |
+| `provided region does not match`     | Region misconfigured in Helm values       | [Configuration Diagnostics](#configuration-diagnostics)              |
+| `provided account ID does not match` | Account ID misconfigured in Helm values   | [Configuration Diagnostics](#configuration-diagnostics)              |
+| `failed to write data to storage`    | Webhook storage persistence failure       | [Webhook Storage Write Failures](#webhook-storage-write-failures)    |
+| `storage write create failure`       | Fatal webhook error (causes restart)      | [Webhook Storage Write Failures](#webhook-storage-write-failures)    |
+| `use of closed network connection`   | Transient S3 upload failure               | [Cannot Reach S3 Buckets](#cannot-reach-s3-buckets)                  |
+| `Failed to write metrics`            | KSM connection reset (server memory)      | [High Memory Usage](#high-memory-usage)                              |
 
 ### Appendix F: Network Requirements
 
