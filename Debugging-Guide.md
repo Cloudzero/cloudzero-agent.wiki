@@ -231,6 +231,8 @@ Find your symptom below, then follow the link to the debugging procedure.
 | Webhook validation errors            | [Webhook Diagnostics](#webhook-diagnostics) |
 | `failed calling webhook`             | [Webhook Diagnostics](#webhook-diagnostics) |
 | Certificate errors in logs           | [Webhook Diagnostics](#webhook-diagnostics) |
+| Webhook flush count always 0         | [Webhook Not Receiving Admission Requests](#webhook-not-receiving-admission-requests) |
+| No `Pushing records` in webhook logs | [Webhook Not Receiving Admission Requests](#webhook-not-receiving-admission-requests) |
 
 ### Network and Connectivity Issues
 
@@ -1341,6 +1343,121 @@ components:
         cpu: "250m"
         memory: "128Mi"
 ```
+
+### Webhook Not Receiving Admission Requests
+
+#### Symptom: Webhook pods are running and healthy but flush operations consistently report zero records
+
+**What you'll see in the logs:**
+
+The webhook's pusher flushes every 60 seconds (configurable via `insightsController.server.send_interval`, default `1m`). When there are records to push, the webhook logs at **info** level:
+
+```json
+{
+  "level": "info",
+  "recordCount": 14,
+  "message": "Pushing records to remote write endpoint"
+}
+```
+
+**On any active cluster, you should see this line approximately every 60 seconds.** If you do not see a single `"Pushing records"` line within 2-3 minutes of the webhook starting up, the webhook is not receiving admission requests. Do not wait longer to confirm -- the 60-second flush interval means this is diagnostic, not ambiguous. Forty-nine minutes of silence is forty-nine consecutive empty flushes, not "it might need more time."
+
+This symptom is particularly insidious because it is **completely silent at the default info log level**. When there are zero records, the flush cycle only logs at debug level:
+
+```json
+{
+  "level": "debug",
+  "message": "Starting flush operation"
+}
+{
+  "count": 0,
+  "level": "debug",
+  "message": "Found records to send"
+}
+```
+
+At info level, there is no "count: 0" message, no error, no warning -- just silence. The webhook appears healthy (probes pass, pod is Running, TLS is initialized) and nothing in the logs suggests a problem. You must recognize the *absence* of `"Pushing records"` as the symptom.
+
+**Impact:** Without admission requests, the webhook cannot capture labels and annotations on Kubernetes resources in real time. Short-lived resources (Jobs, Pods) that come and go between backfill runs will be missed entirely. The backfill cronjob (runs every 12 hours by default) partially compensates by scanning existing resources, but coverage will have gaps.
+
+**What's happening:** The flow works like this:
+
+1. The Kubernetes API server consults the `ValidatingWebhookConfiguration` to decide whether to send admission review requests to the webhook
+2. If the VWC exists and the API server trusts the webhook's TLS certificate (via the `caBundle` field), it sends a POST request to the webhook's `/validate` endpoint
+3. The webhook handler (`app/handlers/webhook.go`) deserializes the admission review, calls the domain controller's `Review` method, which writes the resource metadata to the in-memory store (`app/domain/webhook/handler/generic.go`)
+4. The pusher (`app/domain/pusher/pusher.go`) periodically queries the store for records where `sent_at IS NULL` and ships them to the aggregator
+
+If step 1 or 2 breaks, the webhook pods never receive any HTTP requests, the store stays empty, and every flush reports `count: 0`. The webhook itself is perfectly healthy -- it's just never contacted.
+
+**Diagnostic steps:**
+
+```bash
+# 1. Check if the ValidatingWebhookConfiguration exists
+kubectl get validatingwebhookconfigurations -l app.kubernetes.io/part-of=cloudzero-agent
+
+# 2. If it exists, check the caBundle
+kubectl get validatingwebhookconfiguration <name> -o jsonpath='{.webhooks[0].clientConfig.caBundle}' | wc -c
+# A valid caBundle is typically 1000-2000 characters. Empty or very short = broken.
+
+# 3. Verify the caBundle matches the CA in the webhook TLS secret
+kubectl get secret <release>-cz-webhook-tls -n <namespace> -o jsonpath='{.data.ca\.crt}' | wc -c
+# These should be the same value.
+
+# 4. Check that the webhook service resolves to healthy endpoints
+kubectl get endpoints -n <namespace> -l app.kubernetes.io/name=webhook-server
+```
+
+**Common causes and resolutions:**
+
+**A. ValidatingWebhookConfiguration missing entirely**
+
+If `kubectl get validatingwebhookconfigurations` returns nothing matching the agent, the webhook was never registered with the API server.
+
+Possible reasons:
+- The `insightsController.labels.enabled` or `insightsController.annotations.enabled` values are both `false` (the VWC template requires at least one to be `true`)
+- A policy engine (OPA Gatekeeper, Kyverno) is blocking creation of ValidatingWebhookConfigurations
+- A GitOps tool excluded the VWC resource from sync
+
+Resolution: Verify your Helm values include label or annotation collection enabled, and check that no cluster policy is blocking webhook registration.
+
+**B. caBundle empty or invalid**
+
+The VWC exists but the `caBundle` field is empty or doesn't match the CA that signed the webhook's TLS certificate. The Kubernetes API server won't send requests to a webhook whose certificate it can't verify. Because the webhook's `failurePolicy` is `Ignore`, the API server silently skips the webhook -- no errors appear in the webhook logs, the API server logs, or anywhere visible to the user. The webhook just never receives any traffic.
+
+This typically happens when:
+- The `init-cert` job that generates the self-signed certificate ran but failed to write the CA bundle back to the VWC (e.g., RBAC issue, API server timeout during job execution)
+- The VWC was recreated by a GitOps tool after the init-cert job ran, without the caBundle
+- Certificate rotation invalidated the original CA
+
+Resolution: The most robust fix is to enable cert-manager integration, which continuously manages the CA bundle through the `cert-manager.io/inject-ca-from` annotation:
+
+```yaml
+# values-override.yaml
+insightsController:
+  tls:
+    useCertManager: true
+```
+
+This requires cert-manager to be installed in the cluster. With cert-manager, the CA bundle is automatically injected and kept current -- there is no one-shot job that can silently fail.
+
+If cert-manager is not available, you can manually restore the caBundle from the webhook TLS secret:
+
+```bash
+CA_BUNDLE=$(kubectl get secret <release>-cz-webhook-tls -n <namespace> -o jsonpath='{.data.ca\.crt}')
+kubectl patch validatingwebhookconfiguration <name> \
+  --type='json' \
+  -p="[{\"op\": \"replace\", \"path\": \"/webhooks/0/clientConfig/caBundle\", \"value\": \"$CA_BUNDLE\"}]"
+```
+
+Admission requests should start flowing immediately after the caBundle is restored -- no pod restart is required.
+
+**C. Istio or service mesh intercepting webhook traffic**
+
+If Istio sidecar injection is enabled on webhook pods, Envoy intercepts inbound TLS traffic on port 8443 and presents its own mTLS certificate instead of the webhook's self-signed certificate. The Kubernetes API server doesn't trust Istio's certificate, so the admission request fails. With `failurePolicy: Ignore`, this failure is silent.
+
+Symptoms: The webhook logs may show TLS handshake errors (`"tls: bad certificate"`) from the Istio sidecar, or no errors at all if Istio terminates the connection before it reaches the webhook.
+
+Resolution: Upgrade to the latest version of the Helm chart, which made several improvements to harden the webhook's TLS configuration against service mesh interference. The chart now automatically detects Istio and applies the appropriate port exclusion annotations so that admission webhook traffic bypasses the service mesh proxy. For environments with cert-manager and Istio's cert-manager integration (istio-csr), enable `insightsController.tls.useCertManager` for seamless mTLS compatibility.
 
 ### Configuration Diagnostics
 
@@ -3510,6 +3627,7 @@ helm uninstall cloudzero-agent -n cloudzero-agent
 | `storage write create failure`       | Fatal webhook error (causes restart)      | [Webhook Storage Write Failures](#webhook-storage-write-failures)    |
 | `use of closed network connection`   | Transient S3 upload failure               | [Cannot Reach S3 Buckets](#cannot-reach-s3-buckets)                  |
 | `Failed to write metrics`            | KSM connection reset (server memory)      | [High Memory Usage](#high-memory-usage)                              |
+| `Found records to send` count always 0 | Webhook not receiving admission requests | [Webhook Not Receiving Admission Requests](#webhook-not-receiving-admission-requests) |
 
 ### Appendix F: Network Requirements
 
