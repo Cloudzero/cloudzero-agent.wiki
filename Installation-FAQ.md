@@ -807,6 +807,7 @@ If KSM metrics are not accessible after following the diagnostic steps, collect:
 ---
 
 <a name="invalid-billing-connection"></a>
+
 ## Cluster Data Not Ingested
 
 ### Overview

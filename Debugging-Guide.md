@@ -225,12 +225,12 @@ Find your symptom below, then follow the link to the debugging procedure.
 
 ### Webhook and Certificate Issues
 
-| What You See                         | Go To                                       |
-| ------------------------------------ | ------------------------------------------- |
-| `no endpoints available for service` | [Webhook Diagnostics](#webhook-diagnostics) |
-| Webhook validation errors            | [Webhook Diagnostics](#webhook-diagnostics) |
-| `failed calling webhook`             | [Webhook Diagnostics](#webhook-diagnostics) |
-| Certificate errors in logs           | [Webhook Diagnostics](#webhook-diagnostics) |
+| What You See                         | Go To                                                                                 |
+| ------------------------------------ | ------------------------------------------------------------------------------------- |
+| `no endpoints available for service` | [Webhook Diagnostics](#webhook-diagnostics)                                           |
+| Webhook validation errors            | [Webhook Diagnostics](#webhook-diagnostics)                                           |
+| `failed calling webhook`             | [Webhook Diagnostics](#webhook-diagnostics)                                           |
+| Certificate errors in logs           | [Webhook Diagnostics](#webhook-diagnostics)                                           |
 | Webhook flush count always 0         | [Webhook Not Receiving Admission Requests](#webhook-not-receiving-admission-requests) |
 | No `Pushing records` in webhook logs | [Webhook Not Receiving Admission Requests](#webhook-not-receiving-admission-requests) |
 
@@ -256,11 +256,11 @@ Find your symptom below, then follow the link to the debugging procedure.
 
 ### Configuration Issues
 
-| What You See                                            | Go To                                                             |
-| ------------------------------------------------------- | ----------------------------------------------------------------- |
-| `provided region does not match detected region`        | [Configuration Diagnostics](#configuration-diagnostics)           |
-| `provided account ID does not match detected account ID`| [Configuration Diagnostics](#configuration-diagnostics)           |
-| Duplicate deployments or stale resources                | [Deployment Integrity Diagnostics](#deployment-integrity-diagnostics) |
+| What You See                                             | Go To                                                                 |
+| -------------------------------------------------------- | --------------------------------------------------------------------- |
+| `provided region does not match detected region`         | [Configuration Diagnostics](#configuration-diagnostics)               |
+| `provided account ID does not match detected account ID` | [Configuration Diagnostics](#configuration-diagnostics)               |
+| Duplicate deployments or stale resources                 | [Deployment Integrity Diagnostics](#deployment-integrity-diagnostics) |
 
 ### Service Mesh Issues
 
@@ -1134,6 +1134,40 @@ kubectl get secret -n <namespace> <release>-cz-webhook-tls
 kubectl get job -n <namespace> | grep init-cert
 ```
 
+If the secret exists, always verify the actual certificate dates rather than
+assuming whether it's expired. The agent's self-signed certificates default to
+a 100-year validity period, but this is configurable and could be set to
+something much shorter:
+
+```bash
+# Check the certificate's validity dates, issuer, and subject
+kubectl get secret -n <namespace> <release>-cz-webhook-tls \
+  -o jsonpath='{.data.tls\.crt}' | base64 -d | \
+  openssl x509 -noout -subject -issuer -dates -fingerprint
+
+# Example output for a healthy certificate:
+#   subject=O=CloudZero, CN=<release>-cz-webhook-ca
+#   issuer=O=CloudZero, CN=<release>-cz-webhook-ca
+#   notBefore=Mar 24 14:13:50 2026 GMT
+#   notAfter=Feb 28 14:13:50 2126 GMT    <-- 100-year validity
+#   SHA1 Fingerprint=91:E6:11:67:...
+
+# Also check the CA certificate if present
+kubectl get secret -n <namespace> <release>-cz-webhook-tls \
+  -o jsonpath='{.data.ca\.crt}' | base64 -d | \
+  openssl x509 -noout -subject -issuer -dates -fingerprint
+```
+
+If the certificate has expired, the fix depends on how it was created:
+
+- **cert-manager**: Check the Certificate resource (`kubectl get certificate -n <namespace>`) -- cert-manager should renew automatically. If it hasn't, check cert-manager pod logs.
+- **init-cert job** (older installations): Delete the TLS secret and trigger a Helm upgrade to regenerate it.
+
+If the `notAfter` date shows an unusually short validity (days or weeks instead
+of years), someone may have configured a short certificate lifetime without
+setting up automatic rotation. The agent does not rotate certificates
+automatically -- either enable cert-manager or increase the validity period.
+
 **B. CA bundle mismatch**
 
 Log pattern in webhook pods:
@@ -1147,6 +1181,23 @@ Resolution:
 
 - Verify caBundle in ValidatingWebhookConfiguration matches the CA used to sign certificate
 - Check that init-cert job completed successfully and updated the configuration
+
+You can verify whether the caBundle matches the secret by comparing fingerprints:
+
+```bash
+# Get the fingerprint from the VWC's caBundle
+kubectl get validatingwebhookconfiguration <release>-cz-webhook \
+  -o jsonpath='{.webhooks[0].clientConfig.caBundle}' | base64 -d | \
+  openssl x509 -noout -fingerprint
+
+# Get the fingerprint from the secret's ca.crt
+kubectl get secret -n <namespace> <release>-cz-webhook-tls \
+  -o jsonpath='{.data.ca\.crt}' | base64 -d | \
+  openssl x509 -noout -fingerprint
+
+# These fingerprints should match. If they don't, the VWC is using a
+# stale CA bundle that doesn't correspond to the current certificate.
+```
 
 **C. Service mesh creating TLS conflicts**
 
@@ -1376,7 +1427,7 @@ This symptom is particularly insidious because it is **completely silent at the 
 }
 ```
 
-At info level, there is no "count: 0" message, no error, no warning -- just silence. The webhook appears healthy (probes pass, pod is Running, TLS is initialized) and nothing in the logs suggests a problem. You must recognize the *absence* of `"Pushing records"` as the symptom.
+At info level, there is no "count: 0" message, no error, no warning -- just silence. The webhook appears healthy (probes pass, pod is Running, TLS is initialized) and nothing in the logs suggests a problem. You must recognize the _absence_ of `"Pushing records"` as the symptom.
 
 **Impact:** Without admission requests, the webhook cannot capture labels and annotations on Kubernetes resources in real time. Short-lived resources (Jobs, Pods) that come and go between backfill runs will be missed entirely. The backfill cronjob (runs every 12 hours by default) partially compensates by scanning existing resources, but coverage will have gaps.
 
@@ -1414,6 +1465,7 @@ kubectl get endpoints -n <namespace> -l app.kubernetes.io/name=webhook-server
 If `kubectl get validatingwebhookconfigurations` returns nothing matching the agent, the webhook was never registered with the API server.
 
 Possible reasons:
+
 - The `insightsController.labels.enabled` or `insightsController.annotations.enabled` values are both `false` (the VWC template requires at least one to be `true`)
 - A policy engine (OPA Gatekeeper, Kyverno) is blocking creation of ValidatingWebhookConfigurations
 - A GitOps tool excluded the VWC resource from sync
@@ -1425,6 +1477,7 @@ Resolution: Verify your Helm values include label or annotation collection enabl
 The VWC exists but the `caBundle` field is empty or doesn't match the CA that signed the webhook's TLS certificate. The Kubernetes API server won't send requests to a webhook whose certificate it can't verify. Because the webhook's `failurePolicy` is `Ignore`, the API server silently skips the webhook -- no errors appear in the webhook logs, the API server logs, or anywhere visible to the user. The webhook just never receives any traffic.
 
 This typically happens when:
+
 - The `init-cert` job that generates the self-signed certificate ran but failed to write the CA bundle back to the VWC (e.g., RBAC issue, API server timeout during job execution)
 - The VWC was recreated by a GitOps tool after the init-cert job ran, without the caBundle
 - Certificate rotation invalidated the original CA
@@ -2242,6 +2295,7 @@ container_cpu_usage_seconds_total{container="collector",image="ghcr.io/cloudzero
 **What's happening:** Kubernetes removed built-in Docker support (Dockershim) in version 1.24. The kubelet's embedded cAdvisor relies on the container runtime's CRI interface to populate container metadata labels. When Docker is the runtime and Dockershim is gone, cAdvisor can still collect CPU/memory/network metrics from cgroups, but it can't query Docker for the container name, image, and other metadata. The result is metrics with empty identity labels.
 
 This only affects clusters where:
+
 - The container runtime is Docker (`docker://` in `kubectl get nodes -o wide`)
 - The Kubernetes version is 1.24 or later
 
@@ -3604,30 +3658,30 @@ helm uninstall cloudzero-agent -n cloudzero-agent
 
 ### Appendix E: Common Error Patterns
 
-| Error Pattern                        | Likely Cause                              | Section                                                              |
-| ------------------------------------ | ----------------------------------------- | -------------------------------------------------------------------- |
-| `ImagePullBackOff`                   | Registry access or authentication         | [ImagePullBackOff](#imagepullbackoff-diagnostics)                    |
-| `CrashLoopBackOff`                   | Application error or OOMKilled            | [CrashLoopBackOff](#crashloopbackoff-diagnostics)                    |
-| `OOMKilled`                          | Insufficient memory limits                | [High Memory Usage](#high-memory-usage)                              |
-| `no endpoints available for service` | Webhook unreachable / API server latency  | [Webhook Unreachable](#webhook-unreachable--api-server-latency)      |
-| `Connection refused`                 | Service not ready or network policy       | [Internal Communication](#internal-component-communication-failures) |
-| `TLS handshake`                      | Certificate issue or service mesh         | [Webhook Diagnostics](#webhook-diagnostics)                          |
-| `dial tcp: i/o timeout`              | Network policy or firewall blocking       | [Network Diagnostics](#network-diagnostics)                          |
-| `no such host`                       | DNS resolution failure                    | [Cannot Reach CloudZero API](#cannot-reach-cloudzero-api)            |
-| `giving up after X attempt(s)`       | Connection failure after retries          | [Network Diagnostics](#network-diagnostics)                          |
-| `401 Unauthorized`                   | Invalid API key                           | [A.2 Secret Management](#secret-management-issues)                   |
-| `403 Forbidden`                      | RBAC permissions or S3 access denied      | [Cannot Reach S3 Buckets](#cannot-reach-s3-buckets)                  |
-| `admission webhook denied`           | Policy engine blocking                    | [Job Failure Diagnostics](#job-failure-diagnostics)                  |
-| `FailedScheduling`                   | Resource constraints or node selector     | [Pending Pod Diagnostics](#pending-pod-diagnostics)                  |
-| `connection reset by peer`           | Istio STRICT mTLS blocking non-mesh pod   | [Service Mesh Diagnostics](#service-mesh-diagnostics)                |
-| `NR filter_chain_not_found`          | Istio rejecting plain HTTP (expects mTLS) | [Service Mesh Diagnostics](#service-mesh-diagnostics)                |
-| `provided region does not match`     | Region misconfigured in Helm values       | [Configuration Diagnostics](#configuration-diagnostics)              |
-| `provided account ID does not match` | Account ID misconfigured in Helm values   | [Configuration Diagnostics](#configuration-diagnostics)              |
-| `failed to write data to storage`    | Webhook storage persistence failure       | [Webhook Storage Write Failures](#webhook-storage-write-failures)    |
-| `storage write create failure`       | Fatal webhook error (causes restart)      | [Webhook Storage Write Failures](#webhook-storage-write-failures)    |
-| `use of closed network connection`   | Transient S3 upload failure               | [Cannot Reach S3 Buckets](#cannot-reach-s3-buckets)                  |
-| `Failed to write metrics`            | KSM connection reset (server memory)      | [High Memory Usage](#high-memory-usage)                              |
-| `Found records to send` count always 0 | Webhook not receiving admission requests | [Webhook Not Receiving Admission Requests](#webhook-not-receiving-admission-requests) |
+| Error Pattern                          | Likely Cause                              | Section                                                                               |
+| -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------- |
+| `ImagePullBackOff`                     | Registry access or authentication         | [ImagePullBackOff](#imagepullbackoff-diagnostics)                                     |
+| `CrashLoopBackOff`                     | Application error or OOMKilled            | [CrashLoopBackOff](#crashloopbackoff-diagnostics)                                     |
+| `OOMKilled`                            | Insufficient memory limits                | [High Memory Usage](#high-memory-usage)                                               |
+| `no endpoints available for service`   | Webhook unreachable / API server latency  | [Webhook Unreachable](#webhook-unreachable--api-server-latency)                       |
+| `Connection refused`                   | Service not ready or network policy       | [Internal Communication](#internal-component-communication-failures)                  |
+| `TLS handshake`                        | Certificate issue or service mesh         | [Webhook Diagnostics](#webhook-diagnostics)                                           |
+| `dial tcp: i/o timeout`                | Network policy or firewall blocking       | [Network Diagnostics](#network-diagnostics)                                           |
+| `no such host`                         | DNS resolution failure                    | [Cannot Reach CloudZero API](#cannot-reach-cloudzero-api)                             |
+| `giving up after X attempt(s)`         | Connection failure after retries          | [Network Diagnostics](#network-diagnostics)                                           |
+| `401 Unauthorized`                     | Invalid API key                           | [A.2 Secret Management](#secret-management-issues)                                    |
+| `403 Forbidden`                        | RBAC permissions or S3 access denied      | [Cannot Reach S3 Buckets](#cannot-reach-s3-buckets)                                   |
+| `admission webhook denied`             | Policy engine blocking                    | [Job Failure Diagnostics](#job-failure-diagnostics)                                   |
+| `FailedScheduling`                     | Resource constraints or node selector     | [Pending Pod Diagnostics](#pending-pod-diagnostics)                                   |
+| `connection reset by peer`             | Istio STRICT mTLS blocking non-mesh pod   | [Service Mesh Diagnostics](#service-mesh-diagnostics)                                 |
+| `NR filter_chain_not_found`            | Istio rejecting plain HTTP (expects mTLS) | [Service Mesh Diagnostics](#service-mesh-diagnostics)                                 |
+| `provided region does not match`       | Region misconfigured in Helm values       | [Configuration Diagnostics](#configuration-diagnostics)                               |
+| `provided account ID does not match`   | Account ID misconfigured in Helm values   | [Configuration Diagnostics](#configuration-diagnostics)                               |
+| `failed to write data to storage`      | Webhook storage persistence failure       | [Webhook Storage Write Failures](#webhook-storage-write-failures)                     |
+| `storage write create failure`         | Fatal webhook error (causes restart)      | [Webhook Storage Write Failures](#webhook-storage-write-failures)                     |
+| `use of closed network connection`     | Transient S3 upload failure               | [Cannot Reach S3 Buckets](#cannot-reach-s3-buckets)                                   |
+| `Failed to write metrics`              | KSM connection reset (server memory)      | [High Memory Usage](#high-memory-usage)                                               |
+| `Found records to send` count always 0 | Webhook not receiving admission requests  | [Webhook Not Receiving Admission Requests](#webhook-not-receiving-admission-requests) |
 
 ### Appendix F: Network Requirements
 
