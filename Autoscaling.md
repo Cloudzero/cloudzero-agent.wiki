@@ -1,4 +1,4 @@
-> **Experimental Feature**: The autoscaling capabilities described in this document are experimental, introduced in version 1.2.9. While we are not aware of any problems with them, you should be aware that behavior may change in future releases. If you choose to enable autoscaling, we would greatly appreciate it if you inform CloudZero so we can assist with any issues as they arise.
+> **Experimental Feature**: The autoscaling capabilities described in this document are experimental, and only available in the latest release. While we are not aware of any problems with them, you should be aware that behavior may change in future releases. If you choose to enable autoscaling, we would greatly appreciate it if you inform CloudZero so we can assist with any issues as they arise.
 
 This document explains horizontal pod autoscaling (HPA) for CloudZero Agent components. Autoscaling allows the agent to automatically scale up to handle high-demand clusters and scale down to minimize resource usage in development environments or during quiet periods.
 
