@@ -75,6 +75,20 @@ Alloy is an alternative to Prometheus for metrics collection, available when `co
 
 **Scaling behavior**: Replicas can create and join the cluster as needed. When a new replica starts, it takes over a portion of the scraping work. When a replica shuts down, its work is redistributed to remaining replicas.
 
+## KubeState Plugin (Experimental Embedded KSM)
+
+Historically, kube-state-metrics (KSM) has been deployed as a standalone subchart. While KSM supports sharding, it is notoriously difficult to autoscale automatically because it doesn't dynamically rebalance when replicas are added or removed.
+
+Starting in version 1.2.10, the CloudZero Agent includes an embedded KubeState plugin for Alloy. When enabled, this plugin completely replaces the standalone KSM subchart and generates Kubernetes state metrics directly within the Alloy cluster.
+
+**Status**: Highly Experimental (introduced in 1.2.10)
+
+> **Important**: This plugin is significantly more experimental than Alloy itself. While switching to Alloy is largely a matter of swapping one mature, well-tested piece of software (Prometheus) for another, the KubeState plugin was created by embedding the upstream kube-state-metrics source code directly into Alloy and mutating it to work as a plugin. Because there is a significant amount of new and modified code, you should exercise extra care when enabling it. **Currently, we recommend only enabling this plugin on development clusters, not production clusters.** It has passed our internal testing with flying colors, and we believe it is ready for testing in customer environments, but if you decide to enable this plugin please contact CloudZero so that we can keep a close eye on your cluster (both to make sure nothing breaks, and so we know that it is being tested).
+
+**How it works**: When running in clustered mode with the plugin enabled, the KubeState plugin automatically integrates with Alloy's clustering mechanism.
+
+**Scaling behavior**: The state metric generation workload is automatically sharded and distributed across all active Alloy replicas. When the HPA scales the Alloy cluster up or down, the KubeState workload dynamically rebalances across the available replicas, providing true horizontal autoscaling for Kubernetes state metrics without any manual shard configuration.
+
 # Enabling Autoscaling
 
 ## Enable Both at Once
@@ -123,6 +137,22 @@ components:
 ```
 
 **Note**: Clustered mode is experimental. Test thoroughly in non-production environments before deploying to production clusters.
+
+## KubeState Plugin (Experimental Embedded KSM)
+
+To replace the standalone KSM deployment with the autoscaling-capable KubeState plugin, you must use Alloy in clustered mode and enable the plugin:
+
+```yaml
+components:
+  agent:
+    mode: clustered
+    kubeState:
+      enabled: true
+    autoscaling:
+      enabled: true
+```
+
+When this is enabled, the standalone kube-state-metrics subchart is automatically disabled, and Alloy will handle generating and sharding all Kubernetes state metrics across its replicas.
 
 # Advanced Configuration
 
@@ -417,6 +447,8 @@ For clusters with high pod turnover and large metric volumes:
 components:
   agent:
     mode: clustered
+    kubeState:
+      enabled: true
     resources:
       requests:
         memory: "1Gi"
@@ -438,7 +470,7 @@ components:
 
 # Conclusion
 
-Autoscaling in version 1.2.9 addresses a long-standing challenge: Prometheus cannot scale horizontally by simply adding replicas. The introduction of Alloy (which natively supports horizontal scaling) combined with HPAs for both Alloy and the webhook server provides automatic scaling that adapts to your cluster's actual workload.
+Autoscaling in version 1.2.9 addressed a long-standing challenge: Prometheus cannot scale horizontally by simply adding replicas. The introduction of Alloy (which natively supports horizontal scaling) combined with HPAs for both Alloy and the webhook server provided automatic scaling that adapts to your cluster's actual workload. Version 1.2.10 builds on this by introducing the KubeState plugin, allowing Kubernetes state metric generation to automatically shard and autoscale along with the rest of the Alloy cluster.
 
 The HPAs can scale from 1 replica up to 10 (by default), automatically adjusting to match actual demand. This means **scaling down is just as important as scaling up** - development clusters and quiet periods no longer require running oversized deployments.
 
@@ -446,6 +478,7 @@ The HPAs can scale from 1 replica up to 10 (by default), automatically adjusting
 
 - **Scaling works both directions** - the HPA scales up to meet high demand AND scales down during quiet periods
 - **Webhook server autoscaling** is straightforward - just enable it and let the HPA handle scaling
+- **KubeState plugin provides KSM autoscaling** - replacing standalone KSM with the Alloy plugin allows state metric generation to autoscale dynamically
 - **Alloy enables lower defaults** - because it can scale horizontally, Alloy's defaults are half the memory and 1/5th the CPU of Prometheus
 - **One config fits all** - the same Helm values can work across production and development clusters
 - **Prefer vertical scaling for Alloy** when possible - it's more efficient than running multiple replicas
