@@ -4,27 +4,27 @@ This document explains how to monitor the health and performance of the CloudZer
 
 **How this document is organized:**
 
-| Section | What It Covers | Primary Metrics Source |
-|---------|---------------|----------------------|
-| [Webhook Admission Latency](#monitoring-webhook-admission-latency) | Impact on cluster API operations | Kubernetes API server |
-| [Webhook TLS Certificate Health](#monitoring-webhook-tls-certificate-health) | Silent webhook failures from cert issues | Webhook server + API server |
-| [Data Pipeline Health](#monitoring-data-pipeline-health) | Metrics flowing into the collector | Collector (`port 8080`) |
-| [Shipper Health](#monitoring-shipper-health) | Data delivery to CloudZero | Shipper (`port 8081`) |
-| [Webhook Metadata Delivery](#monitoring-webhook-metadata-delivery) | Resource metadata pushed to CloudZero API | Webhook server (`port 8443`) |
-| [Webhook Event Processing](#monitoring-webhook-event-processing) | Webhook receiving and processing events | Webhook server (`port 8443`) |
-| [Prometheus Agent Scrape Health](#monitoring-prometheus-agent-scrape-health) | Prometheus scraping targets correctly | Prometheus agent (`port 9090`) |
-| [Pod and Container Health](#monitoring-pod-and-container-health) | OOM kills, restarts, memory pressure | kube-state-metrics, cAdvisor |
+| Section                                                                      | What It Covers                            | Primary Metrics Source         |
+| ---------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------ |
+| [Webhook Admission Latency](#monitoring-webhook-admission-latency)           | Impact on cluster API operations          | Kubernetes API server          |
+| [Webhook TLS Certificate Health](#monitoring-webhook-tls-certificate-health) | Silent webhook failures from cert issues  | Webhook server + API server    |
+| [Data Pipeline Health](#monitoring-data-pipeline-health)                     | Metrics flowing into the collector        | Collector (`port 8080`)        |
+| [Shipper Health](#monitoring-shipper-health)                                 | Data delivery to CloudZero                | Shipper (`port 8081`)          |
+| [Webhook Metadata Delivery](#monitoring-webhook-metadata-delivery)           | Resource metadata pushed to CloudZero API | Webhook server (`port 8443`)   |
+| [Webhook Event Processing](#monitoring-webhook-event-processing)             | Webhook receiving and processing events   | Webhook server (`port 8443`)   |
+| [Prometheus Agent Scrape Health](#monitoring-prometheus-agent-scrape-health) | Prometheus scraping targets correctly     | Prometheus agent (`port 9090`) |
+| [Pod and Container Health](#monitoring-pod-and-container-health)             | OOM kills, restarts, memory pressure      | kube-state-metrics, cAdvisor   |
 
 **Accessing agent metrics:**
 
 All agent components expose `/metrics` endpoints. Here is the port mapping:
 
-| Component | Container | Port | Protocol | What It Exposes |
-|-----------|-----------|------|----------|-----------------|
-| Aggregator | collector | 8080 | HTTP | `metrics_received_*`, `http_request_duration_seconds` |
-| Aggregator | shipper | 8081 | HTTP | `shipper_*`, `function_execution_seconds` |
-| Server | Prometheus agent | 9090 | HTTP | `prometheus_*` (Prometheus native metrics) |
-| Webhook | webhook-server | 8443 | HTTPS | `czo_webhook_*`, `remote_write_*`, `function_execution_seconds` |
+| Component  | Container        | Port | Protocol | What It Exposes                                                 |
+| ---------- | ---------------- | ---- | -------- | --------------------------------------------------------------- |
+| Aggregator | collector        | 8080 | HTTP     | `metrics_received_*`, `http_request_duration_seconds`           |
+| Aggregator | shipper          | 8081 | HTTP     | `shipper_*`, `function_execution_seconds`                       |
+| Server     | Prometheus agent | 9090 | HTTP     | `prometheus_*` (Prometheus native metrics)                      |
+| Webhook    | webhook-server   | 8443 | HTTPS    | `czo_webhook_*`, `remote_write_*`, `function_execution_seconds` |
 
 If you are running a monitoring Prometheus in your cluster (or Datadog, Grafana Agent, etc.), add scrape targets for the agent services. The shipper sidecar (port 8081) is not exposed via the Kubernetes service by default; to scrape it, use pod-level service discovery or annotations.
 
@@ -126,7 +126,7 @@ histogram_quantile(0.50,
 ) > 1
 ```
 
-If the *median* jumps from <10ms to >1s, nearly every webhook call is failing. This is a strong signal of TLS certificate mismatch or total webhook unavailability. See [Monitoring Webhook TLS Certificate Health](#monitoring-webhook-tls-certificate-health).
+If the _median_ jumps from <10ms to >1s, nearly every webhook call is failing. This is a strong signal of TLS certificate mismatch or total webhook unavailability. See [Monitoring Webhook TLS Certificate Health](#monitoring-webhook-tls-certificate-health).
 
 **Triage:** See [Webhook Unreachable / API Server Latency](Debugging-Guide#webhook-unreachable--api-server-latency) in the Debugging Guide.
 
@@ -171,7 +171,7 @@ The result is **complete, silent loss of all resource metadata** (pod creates, d
 
 ## Detection Strategy
 
-There is currently no Prometheus metric exported by the webhook for TLS handshake failures specifically. Detection relies on observing the *absence* of successful events, which is actually a reliable signal: in any active cluster, the webhook should be continuously receiving admission requests.
+There is currently no Prometheus metric exported by the webhook for TLS handshake failures specifically. Detection relies on observing the _absence_ of successful events, which is actually a reliable signal: in any active cluster, the webhook should be continuously receiving admission requests.
 
 **Metrics endpoint:** `https://<webhook-pod>:8443/metrics` and the Kubernetes API server `/metrics` endpoint.
 
@@ -228,13 +228,13 @@ The collector receives Prometheus remote-write requests from the internal Promet
 
 ## Key Metrics
 
-| Metric | Type | What It Means |
-|--------|------|---------------|
-| `metrics_received_total` | Counter | Total raw metrics received from Prometheus remote-write. Should increase steadily every scrape interval. |
-| `metrics_received_cost_total` | Counter | Subset classified as cost-allocation metrics (cAdvisor, KSM). This is the data CloudZero uses for cost attribution. |
-| `metrics_received_observability_total` | Counter | Subset classified as observability metrics (agent self-monitoring data). |
-| `http_requests_total{code="204",method="post"}` | Counter | Successful remote-write ingestion requests (HTTP 204 = accepted). |
-| `http_request_duration_seconds{method="post"}` | Histogram | Latency of processing each remote-write batch. |
+| Metric                                          | Type      | What It Means                                                                                                       |
+| ----------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------- |
+| `metrics_received_total`                        | Counter   | Total raw metrics received from Prometheus remote-write. Should increase steadily every scrape interval.            |
+| `metrics_received_cost_total`                   | Counter   | Subset classified as cost-allocation metrics (cAdvisor, KSM). This is the data CloudZero uses for cost attribution. |
+| `metrics_received_observability_total`          | Counter   | Subset classified as observability metrics (agent self-monitoring data).                                            |
+| `http_requests_total{code="204",method="post"}` | Counter   | Successful remote-write ingestion requests (HTTP 204 = accepted).                                                   |
+| `http_request_duration_seconds{method="post"}`  | Histogram | Latency of processing each remote-write batch.                                                                      |
 
 ## What to Alert On
 
@@ -286,14 +286,14 @@ The shipper is the critical "last mile" of the data pipeline. It uploads collect
 
 ## Key Metrics
 
-| Metric | Type | What It Means |
-|--------|------|---------------|
-| `shipper_run_fail_total` | Counter | Total shipper cycle failures, labeled by `error_status_code`. |
-| `shipper_new_files_error_total` | Counter | File processing errors, labeled by `error_status_code`. |
-| `shipper_presigned_url_error_total` | Counter | Pre-signed URL allocation failures (from CloudZero API). |
-| `shipper_file_upload_error_total` | Counter | S3 upload failures, labeled by `error_status_code`. |
-| `shipper_handle_request_success_total` | Counter | Successful file upload batches. Should increase every shipper cycle (~10 min). |
-| `shipper_handle_request_file_count` | Histogram | Number of files processed per upload cycle. |
+| Metric                                                           | Type      | What It Means                                                                         |
+| ---------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------- |
+| `shipper_run_fail_total`                                         | Counter   | Total shipper cycle failures, labeled by `error_status_code`.                         |
+| `shipper_new_files_error_total`                                  | Counter   | File processing errors, labeled by `error_status_code`.                               |
+| `shipper_presigned_url_error_total`                              | Counter   | Pre-signed URL allocation failures (from CloudZero API).                              |
+| `shipper_file_upload_error_total`                                | Counter   | S3 upload failures, labeled by `error_status_code`.                                   |
+| `shipper_handle_request_success_total`                           | Counter   | Successful file upload batches. Should increase every shipper cycle (~10 min).        |
+| `shipper_handle_request_file_count`                              | Histogram | Number of files processed per upload cycle.                                           |
 | `function_execution_seconds{function_name="shipper_runShipper"}` | Histogram | Duration of each shipper cycle, with `error` label showing failure reason on failure. |
 
 ## What to Alert On
@@ -354,15 +354,15 @@ The webhook captures Kubernetes resource metadata (pod creates/deletes/updates, 
 
 ## Key Metrics
 
-| Metric | Type | What It Means |
-|--------|------|---------------|
-| `remote_write_failures_total` | Counter | Failed attempts to push metadata to CloudZero API. |
-| `remote_write_backlog_records` | Gauge | Records queued but not yet sent. A growing backlog means delivery is failing. |
-| `remote_write_records_processed_total` | Counter | Records successfully sent and confirmed. |
-| `remote_write_response_codes_total` | Counter | Response codes from CloudZero API, labeled by `status_code` (bucketed values: `2xx`, `4xx`, `5xx`, `no_response`). |
-| `remote_write_request_duration_seconds` | Histogram | Latency of push requests to CloudZero API. |
-| `remote_write_db_failures_total` | Counter | Database failures when tracking record state internally. |
-| `storage_write_failure_total` | Counter | Failures writing admission data to local storage, labeled by `resource_type`, `namespace`, `resource_name`, `action`. |
+| Metric                                  | Type      | What It Means                                                                                                         |
+| --------------------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------- |
+| `remote_write_failures_total`           | Counter   | Failed attempts to push metadata to CloudZero API.                                                                    |
+| `remote_write_backlog_records`          | Gauge     | Records queued but not yet sent. A growing backlog means delivery is failing.                                         |
+| `remote_write_records_processed_total`  | Counter   | Records successfully sent and confirmed.                                                                              |
+| `remote_write_response_codes_total`     | Counter   | Response codes from CloudZero API, labeled by `status_code` (bucketed values: `2xx`, `4xx`, `5xx`, `no_response`).    |
+| `remote_write_request_duration_seconds` | Histogram | Latency of push requests to CloudZero API.                                                                            |
+| `remote_write_db_failures_total`        | Counter   | Database failures when tracking record state internally.                                                              |
+| `storage_write_failure_total`           | Counter   | Failures writing admission data to local storage, labeled by `resource_type`, `namespace`, `resource_name`, `action`. |
 
 ## What to Alert On
 
@@ -418,11 +418,11 @@ It's possible for the webhook to be "running" but not receiving any requests. Th
 
 ## Key Metrics
 
-| Metric | Type | What It Means |
-|--------|------|---------------|
-| `czo_webhook_types_total` | Counter | Webhook events processed, labeled by `kind_group`, `kind_version`, `kind_resource`, `operation`. |
-| `function_execution_seconds{function_name=~"executeAdmissionsReviewRequest_.*"}` | Histogram | Server-side processing time per admission request type (Create, Update, Delete). |
-| `function_execution_seconds{function_name="writeDataToStorage"}` | Histogram | Time to persist admission data to local storage. |
+| Metric                                                                           | Type      | What It Means                                                                                    |
+| -------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------ |
+| `czo_webhook_types_total`                                                        | Counter   | Webhook events processed, labeled by `kind_group`, `kind_version`, `kind_resource`, `operation`. |
+| `function_execution_seconds{function_name=~"executeAdmissionsReviewRequest_.*"}` | Histogram | Server-side processing time per admission request type (Create, Update, Delete).                 |
+| `function_execution_seconds{function_name="writeDataToStorage"}`                 | Histogram | Time to persist admission data to local storage.                                                 |
 
 ## What to Alert On
 
@@ -447,7 +447,7 @@ histogram_quantile(0.99,
 ) > 0.5
 ```
 
-Webhook server-side processing p99 exceeding 500ms. This is the processing time *inside* the webhook; the API server sees this plus network/TLS overhead. In healthy operation, the p99 for admission request processing is typically under 20ms.
+Webhook server-side processing p99 exceeding 500ms. This is the processing time _inside_ the webhook; the API server sees this plus network/TLS overhead. In healthy operation, the p99 for admission request processing is typically under 20ms.
 
 **Triage:** See [Performance Diagnostics > Slow Webhook Response Times](Debugging-Guide#performance-diagnostics) in the Debugging Guide. Cross-reference with the API server metric `apiserver_admission_webhook_admission_duration_seconds` to determine whether the latency is from processing or network.
 
@@ -465,16 +465,16 @@ The CloudZero Agent uses Prometheus in agent mode to scrape Kubernetes metrics (
 
 ## Key Metrics
 
-| Metric | Type | What It Means |
-|--------|------|---------------|
-| `prometheus_sd_discovered_targets` | Gauge | Targets discovered by service discovery. |
-| `prometheus_target_scrape_pool_targets` | Gauge | Current number of active scrape targets. |
-| `prometheus_remote_storage_samples_failed_total` | Counter | Samples that permanently failed to send via remote-write. These are lost. |
-| `prometheus_remote_storage_samples_pending` | Gauge | Samples queued for remote-write. Growing = collector can't keep up. |
-| `prometheus_remote_storage_queue_highest_sent_timestamp_seconds` | Gauge | Most recent successfully sent timestamp. |
-| `prometheus_remote_storage_queue_highest_timestamp_seconds` | Gauge | Most recent enqueued timestamp. |
-| `prometheus_remote_storage_shards` | Gauge | Current number of remote-write shards. |
-| `prometheus_target_scrapes_sample_out_of_order_total` | Counter | Samples dropped due to out-of-order timestamps. |
+| Metric                                                           | Type    | What It Means                                                             |
+| ---------------------------------------------------------------- | ------- | ------------------------------------------------------------------------- |
+| `prometheus_sd_discovered_targets`                               | Gauge   | Targets discovered by service discovery.                                  |
+| `prometheus_target_scrape_pool_targets`                          | Gauge   | Current number of active scrape targets.                                  |
+| `prometheus_remote_storage_samples_failed_total`                 | Counter | Samples that permanently failed to send via remote-write. These are lost. |
+| `prometheus_remote_storage_samples_pending`                      | Gauge   | Samples queued for remote-write. Growing = collector can't keep up.       |
+| `prometheus_remote_storage_queue_highest_sent_timestamp_seconds` | Gauge   | Most recent successfully sent timestamp.                                  |
+| `prometheus_remote_storage_queue_highest_timestamp_seconds`      | Gauge   | Most recent enqueued timestamp.                                           |
+| `prometheus_remote_storage_shards`                               | Gauge   | Current number of remote-write shards.                                    |
+| `prometheus_target_scrapes_sample_out_of_order_total`            | Counter | Samples dropped due to out-of-order timestamps.                           |
 
 ## What to Alert On
 
@@ -661,12 +661,12 @@ Monitoring against requests provides a different signal: it detects when actual 
 
 Memory usage for CloudZero Agent components scales with cluster size. The following table provides approximate observed ranges to help with capacity planning. Memory limits should be set to at least 1.5x the observed peak for your cluster size tier.
 
-| Component | Small (<50 nodes) | Medium (50-200 nodes) | Large (200-600 nodes) | Very Large (600+ nodes) |
-|-----------|-------------------|-----------------------|-----------------------|-------------------------|
-| Server (Prometheus) | 200-700 Mi | 900-2500 Mi | 4000-11000 Mi | 14000+ Mi |
-| Aggregator (per replica) | 80-200 Mi | 200-1100 Mi | 1000-1500 Mi | Scale replicas |
-| Webhook (per replica) | 10-50 Mi | 250-350 Mi | 250-650 Mi | 250-650 Mi |
-| KSM | 20-80 Mi | 70-360 Mi | 300-650 Mi | 2500+ Mi |
+| Component                | Small (<50 nodes) | Medium (50-200 nodes) | Large (200-600 nodes) | Very Large (600+ nodes) |
+| ------------------------ | ----------------- | --------------------- | --------------------- | ----------------------- |
+| Server (Prometheus)      | 200-700 Mi        | 900-2500 Mi           | 4000-11000 Mi         | 14000+ Mi               |
+| Aggregator (per replica) | 80-200 Mi         | 200-1100 Mi           | 1000-1500 Mi          | Scale replicas          |
+| Webhook (per replica)    | 10-50 Mi          | 250-350 Mi            | 250-650 Mi            | 250-650 Mi              |
+| KSM                      | 20-80 Mi          | 70-360 Mi             | 300-650 Mi            | 2500+ Mi                |
 
 The Prometheus server is the component most sensitive to cluster size. For clusters above 200 nodes, consider enabling federated mode to distribute the scrape load.
 
@@ -674,16 +674,16 @@ The Prometheus server is the component most sensitive to cluster size. For clust
 
 # Quick Reference: Priority Summary
 
-| Priority | What to Monitor | Key Alert | Common Cause |
-|----------|----------------|-----------|--------------|
-| **P0** | Webhook admission latency | API server metric p99 > 1s | Webhook unreachable, TLS failure, resource pressure |
-| **P0** | Server memory vs limit | `container_memory_working_set_bytes / limit > 0.85` | Cluster too large for current memory limits |
-| **P0** | Webhook receiving zero events | `rate(czo_webhook_types_total) == 0` for 30m | TLS certificate mismatch after rotation |
-| **P1** | Shipper upload failures | `rate(shipper_run_fail_total) > 0` for 30m | Invalid API key, network policy blocking egress |
-| **P1** | Aggregator memory vs limit | `container_memory_working_set_bytes / limit > 0.85` | Default 1Gi limit too low for cluster size |
-| **P1** | OOM kills | `kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}` | Undersized memory limits |
-| **P2** | Remote-write resharding churn | `changes(prometheus_remote_storage_shards[5m]) > 10` | Write pressure, imminent server OOM |
-| **P2** | No metrics received | `rate(metrics_received_total) == 0` for 10m | Collector down, Prometheus not sending data |
-| **P2** | Webhook metadata backlog | `remote_write_backlog_records > 1000` | API connectivity or auth issues |
-| **P2** | Out-of-order sample drops | `rate(prometheus_target_scrapes_sample_out_of_order_total) > 0` | cAdvisor timestamp issues |
-| **P3** | Container restarts | `rate(kube_pod_container_status_restarts_total) > 0` | Various (check exit code) |
+| Priority | What to Monitor               | Key Alert                                                              | Common Cause                                        |
+| -------- | ----------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------- |
+| **P0**   | Webhook admission latency     | API server metric p99 > 1s                                             | Webhook unreachable, TLS failure, resource pressure |
+| **P0**   | Server memory vs limit        | `container_memory_working_set_bytes / limit > 0.85`                    | Cluster too large for current memory limits         |
+| **P0**   | Webhook receiving zero events | `rate(czo_webhook_types_total) == 0` for 30m                           | TLS certificate mismatch after rotation             |
+| **P1**   | Shipper upload failures       | `rate(shipper_run_fail_total) > 0` for 30m                             | Invalid API key, network policy blocking egress     |
+| **P1**   | Aggregator memory vs limit    | `container_memory_working_set_bytes / limit > 0.85`                    | Default 1Gi limit too low for cluster size          |
+| **P1**   | OOM kills                     | `kube_pod_container_status_last_terminated_reason{reason="OOMKilled"}` | Undersized memory limits                            |
+| **P2**   | Remote-write resharding churn | `changes(prometheus_remote_storage_shards[5m]) > 10`                   | Write pressure, imminent server OOM                 |
+| **P2**   | No metrics received           | `rate(metrics_received_total) == 0` for 10m                            | Collector down, Prometheus not sending data         |
+| **P2**   | Webhook metadata backlog      | `remote_write_backlog_records > 1000`                                  | API connectivity or auth issues                     |
+| **P2**   | Out-of-order sample drops     | `rate(prometheus_target_scrapes_sample_out_of_order_total) > 0`        | cAdvisor timestamp issues                           |
+| **P3**   | Container restarts            | `rate(kube_pod_container_status_restarts_total) > 0`                   | Various (check exit code)                           |
