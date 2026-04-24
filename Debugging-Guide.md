@@ -3341,6 +3341,24 @@ Resolution:
 - Verify file permissions
 - Review shipper configuration
 
+**E. `brotli: Writer is closed` on collector (fixed in 1.2.11)**
+
+Log pattern (aggregator collector logs, or Prometheus-side `Failed to send batch` errors):
+
+```
+failed to close compressor: brotli: Writer is closed
+failed to rename active parquet file
+```
+
+Cause: a flush-time filesystem hiccup (for example, a transient rename failure) on versions prior to **1.2.11** left the DiskStore in a state where it could not complete subsequent flushes.
+
+Impact: affects a single replica of a single aggregator. Data loss is bounded to at most one in-flight aggregator file — up to the configured `max_records` (default **1,500,000** cost-metric samples) or `cost_max_interval` (default **30 minutes**) of accumulated cost metrics for that replica, whichever threshold would have fired the flush first. With the default three aggregator replicas, this corresponds to roughly **one-third of cost-metric ingest for that window**. The other replicas continue operating normally.
+
+Resolution:
+
+- **No manual action required** on versions 1.2.11 or later — the store self-heals on the next request.
+- On versions prior to 1.2.11, the issue still typically self-heals within minutes to about an hour via connection rotation, without intervention. If it doesn't, a `kubectl rollout restart` of the aggregator clears the affected replica. **Upgrading to 1.2.11 or later is the permanent fix.**
+
 ### Supporting Components
 
 **A. kube-state-metrics issues**
@@ -3682,6 +3700,7 @@ helm uninstall cloudzero-agent -n cloudzero-agent
 | `use of closed network connection`     | Transient S3 upload failure               | [Cannot Reach S3 Buckets](#cannot-reach-s3-buckets)                                   |
 | `Failed to write metrics`              | KSM connection reset (server memory)      | [High Memory Usage](#high-memory-usage)                                               |
 | `Found records to send` count always 0 | Webhook not receiving admission requests  | [Webhook Not Receiving Admission Requests](#webhook-not-receiving-admission-requests) |
+| `brotli: Writer is closed`             | DiskStore bug (fixed in agent 1.2.11)     | [Aggregator (Collector + Shipper)](#aggregator-collector--shipper)                    |
 
 ### Appendix F: Network Requirements
 
