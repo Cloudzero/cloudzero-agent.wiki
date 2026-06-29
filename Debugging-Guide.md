@@ -253,6 +253,8 @@ Find your symptom below, then follow the link to the debugging procedure.
 | `CLUSTER_DATA_NOT_INGESTED` or ERROR status | [Data Pipeline Diagnostics](#data-pipeline-diagnostics) |
 | Data stopped flowing                        | [Data Pipeline Diagnostics](#data-pipeline-diagnostics) |
 | Some metrics missing                        | [Data Pipeline Diagnostics](#data-pipeline-diagnostics) |
+| Cluster status stuck on `unknown`           | [Cluster Status `unknown` / Agent Info `UNSPECIFIED`](#cluster-status-unknown--agent-info-unspecified) |
+| Agent Info shows `UNSPECIFIED`              | [Cluster Status `unknown` / Agent Info `UNSPECIFIED`](#cluster-status-unknown--agent-info-unspecified) |
 
 ### Configuration Issues
 
@@ -1765,6 +1767,38 @@ components:
       - name: NO_PROXY
         value: "localhost,127.0.0.1,.svc,.cluster.local"
 ```
+
+#### Cluster Status `unknown` / Agent Info `UNSPECIFIED`
+
+**Symptom:** A cluster reports workload-hours / usage data, but its status stays `unknown` and the cluster detail page shows Agent Info as `UNSPECIFIED`.
+
+Usage and status travel different paths on `api.cloudzero.com`: the **aggregator** sends requests to `/v1/container-metrics/upload`, while cluster status/config is reported via `/v1/container-metrics/status` by the **agent-server** pod and the **confload** job. If egress is scoped per-pod (Security Groups for Pods, `NetworkPolicy`, service mesh) and only the aggregator is allowed, usage flows but status never arrives. (A proxy that allow-lists `/upload` but not `/status` has the same effect.)
+
+**Diagnostic:** launch a throwaway pod carrying the same label your per-pod egress rule selects on, so it inherits that component's egress (Security Groups for Pods / `NetworkPolicy` match by label):
+
+```bash
+NS=cloudzero-agent  # your CloudZero namespace
+kubectl run egress-test -n "$NS" --rm -it --restart=Never \
+  --labels="app.kubernetes.io/part-of=cloudzero-agent,app.kubernetes.io/name=server" \
+  --image=curlimages/curl:8.10.1 --command -- sh -c '
+for P in /v1/container-metrics/upload /v1/container-metrics/status; do
+  echo "=== $P ==="
+  curl -sS -m 15 -o /dev/null -X POST "https://api.cloudzero.com$P" \
+    -w "HTTP %{http_code}\n" || echo "FAILED (exit $?) -> blocked for this label"
+done'
+```
+
+A returned HTTP code (`401`/`403` is expected without credentials) means the endpoint was reached; a timeout or connection failure means it's blocked. If `/upload` succeeds but `/status` fails, status egress is the problem. (The agent pods themselves don't ship `curl`, so this uses a throwaway image; if the cluster can't pull `curlimages/curl`, mirror it to your registry first.)
+
+**Resolution:** allow egress to `api.cloudzero.com` for every component that reports — not just the aggregator. Each is selectable by its `app.kubernetes.io/name` label (all also carry `app.kubernetes.io/part-of=cloudzero-agent`), so add these to your Security Groups for Pods / `NetworkPolicy` selector:
+
+| Component    | Pod label selector                   | Endpoint                          |
+| ------------ | ------------------------------------ | --------------------------------- |
+| Aggregator   | `app.kubernetes.io/name=aggregator`  | `/v1/container-metrics/upload` + S3 |
+| Agent server | `app.kubernetes.io/name=server`      | `/v1/container-metrics/status`    |
+| Confload job | `app.kubernetes.io/name=validator`   | `/v1/container-metrics/status`    |
+
+`webhook-server` needs no external egress. See [Prerequisites](../../helm/README.md#prerequisites).
 
 #### Cannot Reach S3 Buckets
 
@@ -3709,6 +3743,8 @@ helm uninstall cloudzero-agent -n cloudzero-agent
 - `api.cloudzero.com` (443/TCP) - CloudZero API
 - `cz-live-container-analysis-<ORGID>.s3.amazonaws.com` (443/TCP) - Customer S3 bucket
 - `*.s3.amazonaws.com` (443/TCP) - S3 service endpoints (if using VPC endpoints)
+
+**Per-component egress** (selectable by `app.kubernetes.io/name`, all under `app.kubernetes.io/part-of=cloudzero-agent`): `aggregator` → `api.cloudzero.com` (`/v1/container-metrics/upload`) + S3; `server` (agent-server) and `validator` (confload job) → `api.cloudzero.com` (`/v1/container-metrics/status`). If egress is scoped per-pod, allow all three — not just the aggregator. `webhook-server` needs no external egress.
 
 **Required internal communication:**
 
